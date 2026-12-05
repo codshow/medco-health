@@ -155,7 +155,7 @@ function App() {
     setContactError(false);
 
     try {
-      await fetch('http://localhost:5001/api/auth/login', {
+      await fetch(`${process.env.REACT_APP_API_URL || "http://localhost:5001"}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: consultForm.contact, provider: 'Video Consultation' })
@@ -213,7 +213,7 @@ function App() {
 
     (async () => {
       try {
-        const res = await fetch('http://localhost:5001/api/assistant/chat', {
+        const res = await fetch(`${process.env.REACT_APP_API_URL || "http://localhost:5001"}/api/assistant/chat`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ message: userText, query: userText, history: aiChat.slice(-6) })
@@ -295,7 +295,7 @@ function App() {
 
     setLoginError(false);
     try {
-      await fetch('http://localhost:5001/api/auth/login', {
+      await fetch(`${process.env.REACT_APP_API_URL || "http://localhost:5001"}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ identifier: loginForm.identifier, method: loginMethod })
