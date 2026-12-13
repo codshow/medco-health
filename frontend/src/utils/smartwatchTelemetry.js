@@ -1,0 +1,261 @@
+/**
+ * MedCo Smartwatch BLE GATT & Live Telemetry Simulation Engine
+ * Supports W3C Web Bluetooth API (0x180D Heart Rate, 0x1810 Blood Pressure, 0x180F Battery)
+ * and a realistic live telemetry fallback for demo / non-BLE environments.
+ */
+
+export const BLE_SERVICES = {
+  HEART_RATE: 0x180d,
+  HEART_RATE_MEASUREMENT: 0x2a37,
+  BLOOD_PRESSURE: 0x1810,
+  BLOOD_PRESSURE_MEASUREMENT: 0x2a35,
+  BATTERY: 0x180f,
+  BATTERY_LEVEL: 0x2a19
+};
+
+export const VITAL_THRESHOLDS = {
+  HR_HIGH: 110,
+  HR_LOW: 50,
+  SYS_HIGH: 140,
+  DIA_HIGH: 90,
+  SPO2_LOW: 94
+};
+
+/**
+ * Decodes an IEEE-11073 16-bit SFLOAT used by BLE GATT Blood Pressure characteristics.
+ */
+export function parseSfloat16(rawUint16) {
+  if (rawUint16 === 0x07ff || rawUint16 === 0x0800 || rawUint16 === 0x07fe || rawUint16 === 0x0802) {
+    return null;
+  }
+  let mantissa = rawUint16 & 0x0fff;
+  if (mantissa >= 0x0800) {
+    mantissa -= 0x1000;
+  }
+  let exponent = (rawUint16 >> 12) & 0x0f;
+  if (exponent >= 0x08) {
+    exponent -= 0x10;
+  }
+  return Math.round(mantissa * Math.pow(10, exponent));
+}
+
+/**
+ * Parses a BLE GATT Heart Rate Measurement (0x2A37) DataView.
+ */
+export function parseHeartRatePacket(dataView) {
+  if (!dataView || dataView.byteLength < 2) return null;
+  const flags = dataView.getUint8(0);
+  const isUint16 = (flags & 0x01) !== 0;
+  if (isUint16 && dataView.byteLength >= 3) {
+    return dataView.getUint16(1, true);
+  }
+  return dataView.getUint8(1);
+}
+
+/**
+ * Parses a BLE GATT Blood Pressure Measurement (0x2A35) DataView.
+ */
+export function parseBloodPressurePacket(dataView) {
+  if (!dataView || dataView.byteLength < 7) return null;
+  const flags = dataView.getUint8(0);
+  const isKpa = (flags & 0x01) !== 0;
+  let systolic = parseSfloat16(dataView.getUint16(1, true));
+  let diastolic = parseSfloat16(dataView.getUint16(3, true));
+  if (systolic === null || diastolic === null) return null;
+  if (isKpa) {
+    systolic = Math.round(systolic * 7.50062);
+    diastolic = Math.round(diastolic * 7.50062);
+  }
+  return { systolic, diastolic };
+}
+
+/**
+ * Evaluates smartwatch vitals against clinical triage thresholds (FR-03).
+ */
+export function evaluateVitalsAlert(vitals) {
+  if (!vitals) return { isAbnormal: false, reasons: [], severity: 'normal', recommendedDept: null };
+
+  const reasons = [];
+  if (vitals.heartRate > VITAL_THRESHOLDS.HR_HIGH) {
+    reasons.push(`Elevated Heart Rate (${vitals.heartRate} bpm > ${VITAL_THRESHOLDS.HR_HIGH} bpm)`);
+  } else if (vitals.heartRate < VITAL_THRESHOLDS.HR_LOW) {
+    reasons.push(`Low Heart Rate (${vitals.heartRate} bpm < ${VITAL_THRESHOLDS.HR_LOW} bpm)`);
+  }
+
+  if (vitals.systolic > VITAL_THRESHOLDS.SYS_HIGH || vitals.diastolic > VITAL_THRESHOLDS.DIA_HIGH) {
+    reasons.push(`Elevated Blood Pressure (${vitals.systolic}/${vitals.diastolic} mmHg > 140/90 mmHg)`);
+  }
+
+  if (vitals.spo2 && vitals.spo2 < VITAL_THRESHOLDS.SPO2_LOW) {
+    reasons.push(`Low SpO2 Saturation (${vitals.spo2}% < ${VITAL_THRESHOLDS.SPO2_LOW}%)`);
+  }
+
+  const isAbnormal = reasons.length > 0;
+  const isCardio = vitals.heartRate > VITAL_THRESHOLDS.HR_HIGH || vitals.systolic > VITAL_THRESHOLDS.SYS_HIGH || vitals.diastolic > VITAL_THRESHOLDS.DIA_HIGH;
+
+  return {
+    isAbnormal,
+    reasons,
+    severity: reasons.length >= 2 ? 'critical' : isAbnormal ? 'warning' : 'normal',
+    recommendedDept: isCardio ? 'Cardiology' : isAbnormal ? 'General Physician' : null
+  };
+}
+
+/**
+ * Generates a realistic next telemetry reading for Live Watch Simulation mode.
+ */
+export function generateSimulatedTelemetry(prevVitals, spikeMode = false) {
+  const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
+
+  if (spikeMode) {
+    return {
+      ...prevVitals,
+      heartRate: clamp((prevVitals.heartRate > 112 ? prevVitals.heartRate : 118) + Math.floor(Math.random() * 7 - 3), 114, 134),
+      systolic: clamp((prevVitals.systolic > 142 ? prevVitals.systolic : 148) + Math.floor(Math.random() * 7 - 3), 144, 162),
+      diastolic: clamp((prevVitals.diastolic > 92 ? prevVitals.diastolic : 94) + Math.floor(Math.random() * 5 - 2), 91, 104),
+      spo2: clamp(95 + Math.floor(Math.random() * 3 - 1), 93, 98),
+      steps: prevVitals.steps + Math.floor(Math.random() * 6),
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  return {
+    ...prevVitals,
+    heartRate: clamp(prevVitals.heartRate + Math.floor(Math.random() * 5 - 2), 66, 86),
+    systolic: clamp(prevVitals.systolic + Math.floor(Math.random() * 5 - 2), 114, 128),
+    diastolic: clamp(prevVitals.diastolic + Math.floor(Math.random() * 3 - 1), 72, 84),
+    spo2: clamp(prevVitals.spo2 + Math.floor(Math.random() * 3 - 1), 96, 99),
+    steps: prevVitals.steps + Math.floor(Math.random() * 9 + 1),
+    timestamp: new Date().toISOString()
+  };
+}
+
+/**
+ * Requests a BLE smartwatch connection via W3C Web Bluetooth API and subscribes to GATT notifications.
+ */
+export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect }) {
+  if (typeof navigator === 'undefined' || !navigator.bluetooth) {
+    throw new Error(
+      'Web Bluetooth API is not supported in this browser. Open MedCo in Google Chrome / Edge, or use Live Watch Sync & Companion Webhook Bridge.'
+    );
+  }
+
+  let device;
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [
+        { services: ['heart_rate'] },
+        { services: ['blood_pressure'] }
+      ],
+      optionalServices: ['heart_rate', 'blood_pressure', 'battery_service']
+    });
+  } catch (err) {
+    const msg = String(err?.message || err || '');
+    if (msg.toLowerCase().includes('globally disabled') || err?.name === 'SecurityError') {
+      throw new Error(
+        'Web Bluetooth is disabled in your browser (default in Brave). Enable brave://flags/#enable-web-bluetooth or open http://localhost:3000 in Google Chrome / Edge — Live Watch Sync & Webhook Bridge remain active.'
+      );
+    }
+    if (err?.name === 'NotFoundError') {
+      throw new Error('Smartwatch pairing cancelled or no nearby BLE Heart Rate/BP device found.');
+    }
+    throw err;
+  }
+
+  device.addEventListener('gattserverdisconnected', () => {
+    if (onDisconnect) onDisconnect(device.name || 'BLE Smartwatch');
+  });
+
+  const server = await device.gatt.connect();
+  let subscribedAny = false;
+
+  try {
+    const hrService = await server.getPrimaryService('heart_rate');
+    const hrChar = await hrService.getCharacteristic('heart_rate_measurement');
+    await hrChar.startNotifications();
+    hrChar.addEventListener('characteristicvaluechanged', (event) => {
+      const hr = parseHeartRatePacket(event.target.value);
+      if (hr !== null && onVitalsUpdate) {
+        onVitalsUpdate({ heartRate: hr, source: 'ble', deviceName: device.name || 'BLE Smartwatch' });
+      }
+    });
+    subscribedAny = true;
+  } catch (err) {
+    // Heart rate GATT service optional if watch only exposes blood pressure
+  }
+
+  try {
+    const bpService = await server.getPrimaryService('blood_pressure');
+    const bpChar = await bpService.getCharacteristic('blood_pressure_measurement');
+    await bpChar.startNotifications();
+    bpChar.addEventListener('characteristicvaluechanged', (event) => {
+      const bp = parseBloodPressurePacket(event.target.value);
+      if (bp && onVitalsUpdate) {
+        onVitalsUpdate({
+          systolic: bp.systolic,
+          diastolic: bp.diastolic,
+          source: 'ble',
+          deviceName: device.name || 'BLE Smartwatch'
+        });
+      }
+    });
+    subscribedAny = true;
+  } catch (err) {
+    // Blood pressure GATT service optional if watch only exposes heart rate
+  }
+
+  let battery = null;
+  try {
+    const batService = await server.getPrimaryService('battery_service');
+    const batChar = await batService.getCharacteristic('battery_level');
+    const batVal = await batChar.readValue();
+    battery = batVal.getUint8(0);
+  } catch (err) {
+    // Battery service optional
+  }
+
+  return {
+    device,
+    deviceName: device.name || 'BLE Smartwatch',
+    battery,
+    subscribedAny
+  };
+}
+
+/**
+ * Generates a CSV string from smartwatch telemetry history for clinical export.
+ */
+export function buildVitalsCSV(vitalsHistory) {
+  const header = 'Timestamp,HeartRate_BPM,Systolic_mmHg,Diastolic_mmHg,SpO2_Percent,Steps,Source,Status';
+  const rows = (vitalsHistory || []).map((row) => {
+    const alert = evaluateVitalsAlert(row);
+    const status = alert.isAbnormal ? 'FLAGGED' : 'NORMAL';
+    return [
+      row.timestamp,
+      row.heartRate,
+      row.systolic,
+      row.diastolic,
+      row.spo2,
+      row.steps,
+      row.source || 'simulation',
+      status
+    ].join(',');
+  });
+  return [header, ...rows].join('\n');
+}
+
+/**
+ * Triggers browser download of smartwatch vitals telemetry CSV.
+ */
+export function exportVitalsCSV(vitalsHistory) {
+  const csv = buildVitalsCSV(vitalsHistory);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', `medco-smartwatch-vitals-${new Date().toISOString().slice(0, 10)}.csv`);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}

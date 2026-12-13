@@ -1,0 +1,402 @@
+import React, { useEffect, useRef } from 'react';
+import { evaluateVitalsAlert, exportVitalsCSV } from '../utils/smartwatchTelemetry';
+
+function EcgWaveformCanvas({ heartRate, isAbnormal }) {
+  const canvasRef = useRef(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+
+    let ctx = null;
+    try {
+      ctx = canvas.getContext('2d');
+    } catch (err) {
+      return undefined;
+    }
+    if (!ctx) return undefined;
+
+    let rafId = null;
+    let x = 0;
+    const width = canvas.width;
+    const height = canvas.height;
+    const midY = height / 2;
+
+    const getPQRST = (phase) => {
+      // Normalized cardiac cycle [0, 1) -> P, Q, R, S, T waveform amplitude
+      if (phase >= 0.1 && phase < 0.18) return -Math.sin(((phase - 0.1) / 0.08) * Math.PI) * 8;
+      if (phase >= 0.24 && phase < 0.27) return 10;
+      if (phase >= 0.27 && phase < 0.31) return -42;
+      if (phase >= 0.31 && phase < 0.35) return 16;
+      if (phase >= 0.45 && phase < 0.62) return -Math.sin(((phase - 0.45) / 0.17) * Math.PI) * 13;
+      return 0;
+    };
+
+    const drawGrid = () => {
+      ctx.fillStyle = '#04120f';
+      ctx.fillRect(0, 0, width, height);
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.12)';
+      ctx.lineWidth = 1;
+      for (let gx = 0; gx < width; gx += 24) {
+        ctx.beginPath();
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, height);
+        ctx.stroke();
+      }
+      for (let gy = 0; gy < height; gy += 24) {
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(width, gy);
+        ctx.stroke();
+      }
+    };
+
+    drawGrid();
+    let lastY = midY;
+    const startTime = performance.now();
+
+    const renderFrame = (now) => {
+      const elapsedSec = (now - startTime) / 1000;
+      const beatsPerSec = Math.max(40, Math.min(180, heartRate || 72)) / 60;
+      const phase = (elapsedSec * beatsPerSec) % 1;
+      const y = midY + getPQRST(phase);
+
+      // Clear ahead of sweep bar
+      ctx.fillStyle = '#04120f';
+      ctx.fillRect(x, 0, 14, height);
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.12)';
+      ctx.lineWidth = 1;
+      for (let gy = 0; gy < height; gy += 24) {
+        ctx.beginPath();
+        ctx.moveTo(x, gy);
+        ctx.lineTo(x + 14, gy);
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = isAbnormal ? '#ef4444' : '#10b981';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(x, lastY);
+      const nextX = (x + 2.2) % width;
+      if (nextX > x) {
+        ctx.lineTo(nextX, y);
+        ctx.stroke();
+      }
+      lastY = y;
+      x = nextX;
+      rafId = requestAnimationFrame(renderFrame);
+    };
+
+    rafId = requestAnimationFrame(renderFrame);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [heartRate, isAbnormal]);
+
+  return (
+    <div className="medco-ecg-box">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 700 }}>
+          <span className={`medco-pulse-dot ${isAbnormal ? 'alert' : ''}`} />
+          <span>Lead II Live ECG Telemetry (Synced @ {heartRate} BPM)</span>
+        </div>
+        <span style={{ fontSize: '11px', color: '#94a3b8', letterSpacing: '0.06em' }}>25 mm/s • 10 mm/mV</span>
+      </div>
+      <canvas ref={canvasRef} width={760} height={116} style={{ width: '100%', height: '116px', borderRadius: '10px', display: 'block' }} />
+    </div>
+  );
+}
+
+function TrendSparkline({ history, field, color, label, unit }) {
+  const points = history.slice(-16);
+  if (points.length < 2) {
+    return (
+      <div style={{ fontSize: '12px', color: 'var(--text-muted)', padding: '16px 0' }}>
+        Waiting for smartwatch telemetry packets to plot {label} trend...
+      </div>
+    );
+  }
+
+  const values = points.map((p) => Number(p[field]) || 0);
+  const min = Math.min(...values) - 4;
+  const max = Math.max(...values) + 4;
+  const span = Math.max(1, max - min);
+  const width = 320;
+  const height = 74;
+
+  const polyline = values
+    .map((v, i) => {
+      const x = (i / (values.length - 1)) * width;
+      const y = height - ((v - min) / span) * (height - 12) - 6;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '6px' }}>
+        <span style={{ fontWeight: 700, color: 'var(--text-heading)' }}>{label}</span>
+        <span style={{ color: 'var(--text-muted)' }}>
+          Latest: <strong>{values[values.length - 1]} {unit}</strong>
+        </span>
+      </div>
+      <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: '74px', overflow: 'visible' }}>
+        <polyline
+          fill="none"
+          stroke={color}
+          strokeWidth="2.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          points={polyline}
+        />
+      </svg>
+    </div>
+  );
+}
+
+export default function VitalsDashboard({
+  vitals,
+  vitalsHistory,
+  watchStatus,
+  spikeMode,
+  webhookToken,
+  onConnectBLE,
+  onToggleSimulation,
+  onToggleSpike,
+  onDisconnectWatch,
+  onDismissWatchError,
+  onTestWebhook,
+  onNavigate,
+  onBookDepartment,
+  onTriggerSOS,
+  onToast
+}) {
+  const alertInfo = evaluateVitalsAlert(vitals);
+  const lastSyncStr = vitals?.timestamp ? new Date(vitals.timestamp).toLocaleTimeString() : 'Not synced yet';
+
+  const handleExportCSV = () => {
+    exportVitalsCSV(vitalsHistory);
+    if (onToast) onToast('Smartwatch telemetry history exported to CSV.', 'success');
+  };
+
+  return (
+    <div className="medco-section-wrap">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px', marginBottom: '24px' }}>
+        <div>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '5px 12px', borderRadius: '9999px', background: watchStatus.connected ? 'var(--bg-emerald-soft)' : 'var(--bg-muted)', fontSize: '12px', fontWeight: 700, marginBottom: '10px' }}>
+            <span className={`medco-pulse-dot ${alertInfo.isAbnormal ? 'alert' : ''}`} style={{ opacity: watchStatus.connected ? 1 : 0.35 }} />
+            {watchStatus.connected
+              ? `⌚ Smartwatch Connected • Live Syncing (${watchStatus.deviceName})`
+              : watchStatus.disconnectedNotice
+              ? '⌚ Disconnected — Last Known Snapshot Retained'
+              : '⌚ Pair Smartwatch for Live Telemetry'}
+          </div>
+          <h1 style={{ fontSize: '30px', fontWeight: 800, color: 'var(--text-heading)', margin: '0 0 6px 0' }}>
+            3D Live Smartwatch Vitals Dashboard
+          </h1>
+          <p style={{ color: 'var(--text-muted)', fontSize: '14px', margin: 0 }}>
+            Real-time BLE GATT (<code>0x180D</code> / <code>0x1810</code>) &amp; Live Watch Sync Engine • Read-only clinical telemetry
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <button className="medco-btn-primary" onClick={onConnectBLE}>
+            ⌚ Connect Smartwatch (BLE)
+          </button>
+          <button className="medco-btn-secondary" onClick={onToggleSimulation}>
+            {watchStatus.simulating ? '⏸ Pause Live Watch Sync' : '⚡ Start Live Watch Sync'}
+          </button>
+          <button
+            className="medco-btn-secondary"
+            style={{ borderColor: spikeMode ? '#ef4444' : 'var(--border-color)', color: spikeMode ? '#ef4444' : 'var(--text-primary)' }}
+            onClick={onToggleSpike}
+          >
+            {spikeMode ? '✅ Restore Normal Vitals' : '🚨 Test Spike Alert'}
+          </button>
+          <button className="medco-btn-secondary" onClick={handleExportCSV}>
+            📥 Export CSV
+          </button>
+          <button
+            className="medco-btn-primary"
+            style={{ background: '#dc2626', color: '#fff' }}
+            onClick={onTriggerSOS}
+          >
+            🆘 Emergency SOS
+          </button>
+          {watchStatus.connected && (
+            <button className="medco-btn-login" onClick={onDisconnectWatch}>
+              Disconnect
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Watch Hardware Metadata Bar */}
+      <div className="medco-surface" style={{ padding: '14px 20px', marginBottom: '22px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', fontSize: '13px' }}>
+        <div><strong>Source:</strong> {watchStatus.source === 'ble' ? 'Web Bluetooth GATT' : 'Live Watch Simulation Engine'}</div>
+        <div><strong>Battery:</strong> 🔋 {vitals.battery || 86}%</div>
+        <div><strong>Signal:</strong> 📶 Strong (BLE 5.0)</div>
+        <div><strong>Last Synced:</strong> {lastSyncStr}</div>
+        <div style={{ color: '#10b981', fontWeight: 700 }}>🔒 Read-Only Telemetry (Tamper-Protected)</div>
+      </div>
+
+      {watchStatus.error && (
+        <div style={{ background: 'var(--bg-amber-soft)', border: '1px solid #f59e0b', padding: '12px 16px', borderRadius: '12px', marginBottom: '20px', fontSize: '13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+          <span>ℹ️ {watchStatus.error}</span>
+          {onDismissWatchError && (
+            <button
+              type="button"
+              onClick={onDismissWatchError}
+              aria-label="Dismiss Bluetooth notice"
+              style={{ background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700, color: 'var(--text-primary)' }}
+            >
+              ✕
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* FR-03 Abnormal Vitals Triage Alert */}
+      {alertInfo.isAbnormal && (
+        <div style={{ background: 'var(--bg-red-soft)', border: '2px solid #ef4444', borderRadius: '16px', padding: '18px 22px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
+          <div>
+            <div style={{ fontWeight: 800, fontSize: '16px', color: '#ef4444', marginBottom: '4px' }}>
+              ⚠️ Abnormal Smartwatch Telemetry Alert ({alertInfo.severity.toUpperCase()})
+            </div>
+            <div style={{ fontSize: '14px', color: 'var(--text-primary)' }}>
+              {alertInfo.reasons.join(' • ')}. Immediate consultation with a <strong>{alertInfo.recommendedDept}</strong> specialist is recommended.
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <button className="medco-btn-primary" style={{ background: '#dc2626', color: '#fff' }} onClick={() => onBookDepartment(alertInfo.recommendedDept)}>
+              Contact {alertInfo.recommendedDept} Now →
+            </button>
+            <button className="medco-btn-secondary" onClick={() => onNavigate('ai-assistant')}>
+              Ask Personal Nurse AI
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 3D Perspective Telemetry Pods */}
+      <div className="vitals-3d-scene">
+        <div className={`vitals-3d-pod ${vitals.heartRate > 110 || vitals.heartRate < 50 ? 'pod-alert' : ''}`}>
+          <div className="vitals-pod-depth">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <span style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)' }}>
+                Heart Rate (0x180D)
+              </span>
+              <span className={`medco-pulse-dot ${vitals.heartRate > 110 ? 'alert' : ''}`} />
+            </div>
+            <div style={{ fontSize: '44px', fontWeight: 800, color: 'var(--text-heading)', lineHeight: 1.1 }}>
+              {vitals.heartRate} <span style={{ fontSize: '18px', fontWeight: 600, color: 'var(--text-muted)' }}>bpm</span>
+            </div>
+            <div style={{ marginTop: '14px', fontSize: '13px', fontWeight: 600, color: vitals.heartRate > 110 ? '#ef4444' : '#10b981' }}>
+              {vitals.heartRate > 110 ? '⚠️ Tachycardia threshold exceeded (>110 bpm)' : '● Normal Sinus Rhythm (60–100 bpm)'}
+            </div>
+          </div>
+        </div>
+
+        <div className={`vitals-3d-pod ${vitals.systolic > 140 || vitals.diastolic > 90 ? 'pod-alert' : ''}`}>
+          <div className="vitals-pod-depth">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <span style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)' }}>
+                Blood Pressure (0x1810)
+              </span>
+              <span style={{ fontSize: '18px' }}>🩸</span>
+            </div>
+            <div style={{ fontSize: '42px', fontWeight: 800, color: 'var(--text-heading)', lineHeight: 1.1 }}>
+              {vitals.systolic}/{vitals.diastolic} <span style={{ fontSize: '17px', fontWeight: 600, color: 'var(--text-muted)' }}>mmHg</span>
+            </div>
+            <div style={{ marginTop: '14px', fontSize: '13px', fontWeight: 600, color: vitals.systolic > 140 || vitals.diastolic > 90 ? '#ef4444' : '#10b981' }}>
+              {vitals.systolic > 140 || vitals.diastolic > 90 ? '⚠️ Hypertension Alert (>140/90 mmHg)' : '● Optimal Arterial Pressure'}
+            </div>
+          </div>
+        </div>
+
+        <div className={`vitals-3d-pod ${vitals.spo2 < 94 ? 'pod-alert' : ''}`}>
+          <div className="vitals-pod-depth">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <span style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)' }}>
+                SpO2 &amp; Watch Activity
+              </span>
+              <span style={{ fontSize: '18px' }}>🫁</span>
+            </div>
+            <div style={{ fontSize: '42px', fontWeight: 800, color: 'var(--text-heading)', lineHeight: 1.1 }}>
+              {vitals.spo2}% <span style={{ fontSize: '16px', fontWeight: 600, color: 'var(--text-muted)' }}>SpO2</span>
+            </div>
+            <div style={{ marginTop: '14px', fontSize: '13px', color: 'var(--text-secondary)', fontWeight: 600 }}>
+              👟 {vitals.steps.toLocaleString()} steps today • {vitals.spo2 < 94 ? '⚠️ Low Oxygen' : '✅ Healthy Oxygenation'}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Live PQRST ECG Waveform */}
+      <EcgWaveformCanvas heartRate={vitals.heartRate} isAbnormal={alertInfo.isAbnormal} />
+
+      {/* Live Telemetry Trend Charts */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px', marginBottom: '24px' }}>
+        <div className="medco-surface" style={{ padding: '20px' }}>
+          <TrendSparkline history={vitalsHistory} field="heartRate" color="#ef4444" label="Heart Rate Trend" unit="bpm" />
+        </div>
+        <div className="medco-surface" style={{ padding: '20px' }}>
+          <TrendSparkline history={vitalsHistory} field="systolic" color="#10b981" label="Systolic BP Trend" unit="mmHg" />
+        </div>
+      </div>
+
+      {/* Companion Wearable API Bridge (Apple Shortcuts / Health Connect / IoT) */}
+      <div className="medco-surface" style={{ padding: '18px 22px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
+        <div>
+          <div style={{ fontWeight: 700, fontSize: '15px', color: 'var(--text-heading)', marginBottom: '4px' }}>
+            🔗 Companion Wearable Webhook Bridge (Apple Watch / Wear OS)
+          </div>
+          <div style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>
+            Endpoint: <code>POST /api/integrations/wearable/webhook</code> • Sync Token: <code>{webhookToken || 'medco_wk_demo_rahul_2026'}</code>
+          </div>
+        </div>
+        <button className="medco-btn-secondary" style={{ padding: '8px 14px', fontSize: '13px' }} onClick={onTestWebhook}>
+          Send Real Webhook Packet
+        </button>
+      </div>
+
+      {/* Historical Telemetry Log */}
+      <div className="medco-surface" style={{ overflow: 'hidden' }}>
+        <div style={{ padding: '16px 22px', borderBottom: '1px solid var(--border-color)', fontWeight: 700, fontSize: '15px' }}>
+          📊 Smartwatch Telemetry History Log ({vitalsHistory.length} snapshots)
+        </div>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+            <thead>
+              <tr style={{ background: 'var(--bg-subtle)', textAlign: 'left', color: 'var(--text-muted)' }}>
+                <th style={{ padding: '12px 18px' }}>Timestamp</th>
+                <th style={{ padding: '12px 18px' }}>Heart Rate</th>
+                <th style={{ padding: '12px 18px' }}>Blood Pressure</th>
+                <th style={{ padding: '12px 18px' }}>SpO2</th>
+                <th style={{ padding: '12px 18px' }}>Source</th>
+                <th style={{ padding: '12px 18px' }}>Triage Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {vitalsHistory.slice(-8).reverse().map((row, idx) => {
+                const rowAlert = evaluateVitalsAlert(row);
+                return (
+                  <tr key={idx} style={{ borderTop: '1px solid var(--border-color)' }}>
+                    <td style={{ padding: '11px 18px' }}>{new Date(row.timestamp).toLocaleTimeString()}</td>
+                    <td style={{ padding: '11px 18px', fontWeight: 600 }}>{row.heartRate} bpm</td>
+                    <td style={{ padding: '11px 18px', fontWeight: 600 }}>{row.systolic}/{row.diastolic} mmHg</td>
+                    <td style={{ padding: '11px 18px' }}>{row.spo2}%</td>
+                    <td style={{ padding: '11px 18px', textTransform: 'uppercase', fontSize: '11px' }}>{row.source}</td>
+                    <td style={{ padding: '11px 18px', fontWeight: 700, color: rowAlert.isAbnormal ? '#ef4444' : '#10b981' }}>
+                      {rowAlert.isAbnormal ? '⚠️ Flagged' : '✅ Normal'}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

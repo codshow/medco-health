@@ -1,0 +1,224 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { PassThrough } = require('node:stream');
+const { createApp } = require('../server');
+const { generatePaymentSignature } = require('../security');
+
+function requestApp(app, method, urlPath, { headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const socket = new PassThrough();
+    const req = new http.IncomingMessage(socket);
+    req.method = method;
+    req.url = urlPath;
+
+    const payload = body !== undefined ? JSON.stringify(body) : null;
+    req.headers = {
+      host: '127.0.0.1:5001',
+      ...(payload ? { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) } : {}),
+      ...Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]))
+    };
+
+    const res = new http.ServerResponse(req);
+    const chunks = [];
+    const origWrite = res.write.bind(res);
+    const origEnd = res.end.bind(res);
+
+    res.write = (chunk, ...args) => {
+      if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      return origWrite(chunk, ...args);
+    };
+
+    res.end = (chunk, ...args) => {
+      if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      const raw = Buffer.concat(chunks).toString('utf8');
+      let json = null;
+      try {
+        json = raw ? JSON.parse(raw) : null;
+      } catch (err) {
+        json = null;
+      }
+      resolve({
+        status: res.statusCode,
+        headers: res.getHeaders(),
+        text: raw,
+        json
+      });
+      return origEnd(chunk, ...args);
+    };
+
+    res.on('error', reject);
+    app(req, res);
+
+    if (payload) {
+      req.push(payload);
+    }
+    req.push(null);
+  });
+}
+
+test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC payments, vitals)', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'medco-test-'));
+  const dbFile = path.join(tmpDir, 'test-db.json');
+
+  const { app } = await createApp({ dbFile });
+
+  try {
+    // 1. Health check & security headers
+    const healthRes = await requestApp(app, 'GET', '/api/health');
+    assert.equal(healthRes.status, 200);
+    assert.equal(healthRes.headers['x-content-type-options'], 'nosniff');
+    assert.equal(healthRes.headers['x-frame-options'], 'DENY');
+    assert.equal(healthRes.json.status, 'healthy');
+
+    // 2. Patient registration & duplicate prevention
+    const regRes = await requestApp(app, 'POST', '/api/auth/register', {
+      body: { name: 'Test Patient', identifier: 'testpatient@medco.in', password: 'SecretPassword1' }
+    });
+    assert.equal(regRes.status, 201);
+    assert.equal(regRes.json.role, 'patient');
+    assert.ok(regRes.json.token);
+    const patientToken = regRes.json.token;
+
+    const dupRes = await requestApp(app, 'POST', '/api/auth/register', {
+      body: { name: 'Test Patient', identifier: 'testpatient@medco.in', password: 'SecretPassword1' }
+    });
+    assert.equal(dupRes.status, 409);
+
+    const badPassRes = await requestApp(app, 'POST', '/api/auth/login', {
+      body: { identifier: 'testpatient@medco.in', password: 'WrongPassword!' }
+    });
+    assert.equal(badPassRes.status, 401);
+
+    // 3. RBAC enforcement on Doctor routes (401 unauthenticated, 403 patient role)
+    const unauthDoc = await requestApp(app, 'POST', '/api/doctor/status', {
+      body: { available: false }
+    });
+    assert.equal(unauthDoc.status, 401);
+
+    const forbiddenDoc = await requestApp(app, 'POST', '/api/doctor/status', {
+      headers: { Authorization: `Bearer ${patientToken}` },
+      body: { available: false }
+    });
+    assert.equal(forbiddenDoc.status, 403);
+
+    // 4. Doctor login & authorized mutations
+    const docLoginRes = await requestApp(app, 'POST', '/api/doctor/login', {
+      body: { email: 'doctor@medco.in', password: 'MedCo@2026' }
+    });
+    assert.equal(docLoginRes.status, 200);
+    assert.equal(docLoginRes.json.doctor.role, 'doctor');
+    const doctorToken = docLoginRes.json.token;
+
+    const statusUpdateRes = await requestApp(app, 'POST', '/api/doctor/status', {
+      headers: { Authorization: `Bearer ${doctorToken}` },
+      body: { available: false }
+    });
+    assert.equal(statusUpdateRes.status, 200);
+    assert.equal(statusUpdateRes.json.available, false);
+
+    // 5. Smartwatch vitals sync & anomaly alert
+    const vitalsRes = await requestApp(app, 'POST', '/api/vitals/sync', {
+      body: { heartRate: 124, systolic: 152, diastolic: 96, spo2: 96, source: 'ble' }
+    });
+    assert.equal(vitalsRes.status, 200);
+    assert.equal(vitalsRes.json.alert.level, 'warning');
+
+    // 6. Appointment past-date guard & double-booking conflict guard
+    const pastApptRes = await requestApp(app, 'POST', '/api/appointments', {
+      body: { patientName: 'Test Patient', date: '2020-01-01' }
+    });
+    assert.equal(pastApptRes.status, 400);
+
+    const futureDate = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+    const appt1 = await requestApp(app, 'POST', '/api/appointments', {
+      body: { patientName: 'Test Patient', selectedDoctor: 'Dr. Shailesh Singla', date: futureDate, timeSlot: '10:00 AM - 10:30 AM' }
+    });
+    assert.equal(appt1.status, 200);
+
+    const apptConflict = await requestApp(app, 'POST', '/api/appointments', {
+      body: { patientName: 'Other Patient', selectedDoctor: 'Dr. Shailesh Singla', date: futureDate, timeSlot: '10:00 AM - 10:30 AM' }
+    });
+    assert.equal(apptConflict.status, 409);
+
+    // 7. Payment order & HMAC signature verification
+    const orderRes = await requestApp(app, 'POST', '/api/payments/create-order', {
+      body: { amount: 499 }
+    });
+    assert.equal(orderRes.status, 200);
+    const { order } = orderRes.json;
+    const paymentId = 'pay_test_999';
+
+    const badVerify = await requestApp(app, 'POST', '/api/payments/verify', {
+      body: { orderId: order.orderId, paymentId, signature: 'tampered_sig' }
+    });
+    assert.equal(badVerify.status, 400);
+
+    const validSig = generatePaymentSignature(order.orderId, paymentId);
+    const goodVerify = await requestApp(app, 'POST', '/api/payments/verify', {
+      body: { orderId: order.orderId, paymentId, signature: validSig }
+    });
+    assert.equal(goodVerify.status, 200);
+    assert.equal(goodVerify.json.verified, true);
+
+    // 8. Report analysis with base64 biomarker extraction
+    const b64Pdf = Buffer.from('CBC Lab Report Hemoglobin: 10.8 g/dL').toString('base64');
+    const reportRes = await requestApp(app, 'POST', '/api/reports/analyze', {
+      body: { fileName: 'cbc_report.pdf', base64Data: b64Pdf }
+    });
+    assert.equal(reportRes.status, 200);
+    assert.equal(reportRes.json.analysis.biomarkers[0].name, 'Hemoglobin');
+    assert.equal(reportRes.json.analysis.biomarkers[0].status, 'LOW');
+
+    // 9. Wearable webhook bridge
+    const badHook = await requestApp(app, 'POST', '/api/integrations/wearable/webhook', {
+      headers: { 'x-medco-webhook-token': 'invalid_token' },
+      body: { heartRate: 90 }
+    });
+    assert.equal(badHook.status, 401);
+
+    const goodHook = await requestApp(app, 'POST', '/api/integrations/wearable/webhook', {
+      headers: { 'x-medco-webhook-token': 'medco_wk_demo_rahul_2026' },
+      body: { heartRate: 92, systolic: 128, diastolic: 82 }
+    });
+    assert.equal(goodHook.status, 200);
+    assert.equal(goodHook.json.snapshot.source, 'webhook');
+
+    // 10. WebRTC signaling rooms & appointment cancel/reschedule
+    await requestApp(app, 'POST', '/api/webrtc/signal', {
+      body: { roomId: 'MC-ROOM-7777', type: 'room_joined', sender: 'Rahul', speciality: 'Cardiology' }
+    });
+    const roomsRes = await requestApp(app, 'GET', '/api/webrtc/rooms');
+    assert.equal(roomsRes.json.rooms.length, 1);
+    assert.equal(roomsRes.json.rooms[0].roomId, 'MC-ROOM-7777');
+
+    const cancelRes = await requestApp(app, 'PATCH', `/api/appointments/${appt1.json.booking.id}`, {
+      body: { status: 'Cancelled' }
+    });
+    assert.equal(cancelRes.status, 200);
+    assert.equal(cancelRes.json.booking.status, 'Cancelled');
+
+    // 11. Patient profile allergies & medication adherence
+    const profRes = await requestApp(app, 'PUT', '/api/profile', {
+      body: { ownerId: 'patient@medco.in', allergies: ['Aspirin', 'Sulfa'] }
+    });
+    assert.equal(profRes.status, 200);
+    assert.deepEqual(profRes.json.profile.allergies, ['Aspirin', 'Sulfa']);
+
+    const adhRes = await requestApp(app, 'POST', '/api/prescriptions/adherence', {
+      body: { ownerId: 'patient@medco.in', doseKey: 'RX-2026-1042-0', taken: true }
+    });
+    assert.equal(adhRes.status, 200);
+    assert.equal(adhRes.json.adherence['RX-2026-1042-0'], true);
+
+    // 12. Verify persistence across fresh server boot
+    const { app: appReloaded } = await createApp({ dbFile });
+    const statusRes = await requestApp(appReloaded, 'GET', '/api/doctor/status');
+    assert.equal(statusRes.json.available, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

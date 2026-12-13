@@ -1,0 +1,145 @@
+const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
+
+const JWT_SECRET = process.env.JWT_SECRET || 'medco-dev-secret-change-in-production-2026';
+const PAYMENT_SECRET = process.env.RAZORPAY_KEY_SECRET || 'medco-sandbox-razorpay-secret-2026';
+
+function signToken(payload, expiresIn = '12h') {
+  return jwt.sign(payload, JWT_SECRET, { expiresIn });
+}
+
+function verifyToken(token) {
+  return jwt.verify(token, JWT_SECRET);
+}
+
+function parseCookies(cookieHeader) {
+  const cookies = {};
+  if (!cookieHeader) return cookies;
+  cookieHeader.split(';').forEach((part) => {
+    const idx = part.indexOf('=');
+    if (idx > -1) {
+      const k = part.slice(0, idx).trim();
+      const v = decodeURIComponent(part.slice(idx + 1).trim());
+      cookies[k] = v;
+    }
+  });
+  return cookies;
+}
+
+function extractToken(req) {
+  const auth = req.headers.authorization;
+  if (auth && auth.startsWith('Bearer ')) {
+    return auth.slice(7).trim();
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  return cookies.medco_token || null;
+}
+
+function authenticateOptional(req, res, next) {
+  const token = extractToken(req);
+  if (token) {
+    try {
+      req.user = verifyToken(token);
+    } catch (err) {
+      req.user = null;
+    }
+  } else {
+    req.user = null;
+  }
+  next();
+}
+
+function requireAuth(req, res, next) {
+  const token = extractToken(req);
+  if (!token) {
+    return res.status(401).json({ success: false, error: 'Authentication token required.' });
+  }
+  try {
+    req.user = verifyToken(token);
+    return next();
+  } catch (err) {
+    return res.status(401).json({ success: false, error: 'Invalid or expired session token.' });
+  }
+}
+
+function requireDoctor(req, res, next) {
+  return requireAuth(req, res, () => {
+    if (!req.user || req.user.role !== 'doctor') {
+      return res.status(403).json({ success: false, error: 'Practitioner (doctor) privileges required.' });
+    }
+    return next();
+  });
+}
+
+function securityHeadersMiddleware(req, res, next) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-XSS-Protection', '1; mode=block');
+  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(self), camera=(self), bluetooth=(self)');
+  next();
+}
+
+function createRateLimiter({ windowMs = 60000, max = 120 } = {}) {
+  const hits = new Map();
+  return (req, res, next) => {
+    const ip = req.ip || req.connection?.remoteAddress || 'local';
+    const now = Date.now();
+    const record = hits.get(ip);
+
+    if (!record || now > record.resetAt) {
+      hits.set(ip, { count: 1, resetAt: now + windowMs });
+      return next();
+    }
+
+    record.count += 1;
+    if (record.count > max) {
+      return res.status(429).json({
+        success: false,
+        error: 'Too many requests. Please slow down and try again shortly.'
+      });
+    }
+    return next();
+  };
+}
+
+function createPaymentOrder({ amountInr, bookingMeta }) {
+  const orderId = 'order_' + crypto.randomBytes(8).toString('hex');
+  return {
+    orderId,
+    amount: Math.round(Number(amountInr) * 100),
+    currency: 'INR',
+    keyId: process.env.RAZORPAY_KEY_ID || 'rzp_test_medco_sandbox',
+    bookingMeta,
+    createdAt: new Date().toISOString()
+  };
+}
+
+function generatePaymentSignature(orderId, paymentId) {
+  return crypto
+    .createHmac('sha256', PAYMENT_SECRET)
+    .update(`${orderId}|${paymentId}`)
+    .digest('hex');
+}
+
+function verifyPaymentSignature(orderId, paymentId, signature) {
+  if (!orderId || !paymentId || !signature) return false;
+  const expected = generatePaymentSignature(orderId, paymentId);
+  const sigBuf = Buffer.from(String(signature));
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length) return false;
+  return crypto.timingSafeEqual(sigBuf, expBuf);
+}
+
+module.exports = {
+  signToken,
+  verifyToken,
+  authenticateOptional,
+  requireAuth,
+  requireDoctor,
+  securityHeadersMiddleware,
+  createRateLimiter,
+  createPaymentOrder,
+  generatePaymentSignature,
+  verifyPaymentSignature
+};

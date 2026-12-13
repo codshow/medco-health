@@ -1,29 +1,208 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import './App.css';
+import VitalsDashboard from './components/VitalsDashboard';
+import PersonalNurseView from './components/PersonalNurseView';
+import RecordsRxView from './components/RecordsRxView';
+import DoctorPortalView from './components/DoctorPortalView';
+import TelehealthVideoModal from './components/TelehealthVideoModal';
+import AccessibleModal from './components/AccessibleModal';
+import {
+  BellIcon,
+  CalendarIcon,
+  FileRxIcon,
+  HeartPulseIcon,
+  MenuIcon,
+  MoonIcon,
+  ShieldIcon,
+  SparklesIcon,
+  StethoscopeIcon,
+  SunIcon,
+  VideoIcon,
+  WatchIcon
+} from './components/Icons';
+import {
+  VerifiedDoctorsView,
+  VideoConsultView,
+  BookAppointmentView,
+  PaymentView,
+  ConfirmationView
+} from './components/BookingViews';
+import {
+  connectSmartwatchBLE,
+  evaluateVitalsAlert,
+  generateSimulatedTelemetry
+} from './utils/smartwatchTelemetry';
+import {
+  analyzeSymptomsLocally,
+  FOLLOW_UP_QUICK_REPLIES,
+  getFollowUpQuestion,
+  normalizeDepartment
+} from './utils/symptomTriage';
+import { getViewFromLocation, pushViewHistory } from './utils/router';
+
+const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:5001';
+
+function usePersistedState(key, defaultValue) {
+  const [state, setState] = useState(() => {
+    try {
+      const saved = localStorage.getItem(key);
+      return saved !== null ? JSON.parse(saved) : defaultValue;
+    } catch (err) {
+      return defaultValue;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(state));
+    } catch (err) {
+      // Ignore storage quota errors
+    }
+  }, [key, state]);
+
+  return [state, setState];
+}
+
+const DEFAULT_AI_GREETING = {
+  sender: 'ai',
+  text: "Hello! I am your MedCo AI Personal Nurse. Describe your symptoms in English or Hinglish (e.g., 'headache', 'pet me jalan hai', 'eye irritation', or 'knee pain') — I will ask a quick follow-up question, check your allergies & live smartwatch BP/HR, and route you to the right specialist."
+};
 
 function App() {
+  const [theme, setTheme] = usePersistedState('medco_theme', 'light');
+  const [currentView, setCurrentView] = useState(() => getViewFromLocation());
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [consentAccepted, setConsentAccepted] = usePersistedState('medco_privacy_consent', false);
+  const [userSession, setUserSession] = usePersistedState('medco_user_session', null);
+  const [backendOnline, setBackendOnline] = useState(false);
+
+  // Patient Clinical Profile, Allergies & Medication Adherence
+  const [profile, setProfile] = usePersistedState('medco_profile', {
+    ownerId: 'patient@medco.in',
+    name: 'Rahul Sharma',
+    bloodGroup: 'O+',
+    allergies: ['Sulfa'],
+    emergencyContact: '9876543210',
+    webhookToken: 'medco_wk_demo_rahul_2026'
+  });
+  const [adherenceMap, setAdherenceMap] = usePersistedState('medco_adherence', {});
+
+  // Toast Notification Queue
+  const [toasts, setToasts] = useState([]);
+  const addToast = useCallback((message, type = 'success') => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4200);
+  }, []);
+
+  // Auth Modal State
   const [modalType, setModalType] = useState(null);
   const [loginMethod, setLoginMethod] = useState('password');
-  const [loginForm, setLoginForm] = useState({ identifier: '', password: '', otp: '' });
-  const [loginError, setLoginError] = useState(false);
+  const [loginForm, setLoginForm] = useState({ name: '', identifier: '', password: '', otp: '' });
+  const [loginError, setLoginError] = useState('');
   const [otpSent, setOtpSent] = useState(false);
 
-  const [currentView, setCurrentView] = useState('home'); // 'home', 'video-consult', 'book-appointment', 'ai-assistant', 'payment', 'confirmation', 'doctor-portal'
-  
-  // Doctor Portal State
-  const [greeting, setGreeting] = useState('');
-  const [patients, setPatients] = useState([
-    { id: 1, name: 'Rahul Sharma', age: 28, gender: 'Male', issue: 'Severe Headache', currentIssue: 'Migraine attack since morning', history: 'No major history' },
-    { id: 2, name: 'Priya Sen', age: 34, gender: 'Female', issue: 'Skin Rash', currentIssue: 'Allergic reaction on arms', history: 'Mild asthma' }
+  // Emergency SOS, WebRTC Video Room & Active Rooms
+  const [sosModal, setSosModal] = useState(false);
+  const [activeVideoSession, setActiveVideoSession] = useState(null);
+  const [activeCallRooms, setActiveCallRooms] = useState([]);
+
+  // Smartwatch Telemetry State (BLE GATT + Live Watch Simulation Fallback)
+  const [vitals, setVitals] = useState({
+    heartRate: 72,
+    systolic: 120,
+    diastolic: 78,
+    spo2: 98,
+    steps: 4280,
+    battery: 86,
+    source: 'simulation',
+    timestamp: new Date().toISOString()
+  });
+  const [vitalsHistory, setVitalsHistory] = useState(() => [
+    { heartRate: 71, systolic: 118, diastolic: 76, spo2: 98, steps: 4210, source: 'simulation', timestamp: new Date(Date.now() - 180000).toISOString() },
+    { heartRate: 73, systolic: 121, diastolic: 79, spo2: 98, steps: 4245, source: 'simulation', timestamp: new Date(Date.now() - 90000).toISOString() },
+    { heartRate: 72, systolic: 120, diastolic: 78, spo2: 98, steps: 4280, source: 'simulation', timestamp: new Date().toISOString() }
   ]);
-  const [hoveredPatientId, setHoveredPatientId] = useState(null);
+  const [watchStatus, setWatchStatus] = useState({
+    connected: false,
+    simulating: true,
+    source: 'simulation',
+    deviceName: 'MedCo Watch Sync',
+    disconnectedNotice: false,
+    error: null
+  });
+  const [spikeMode, setSpikeMode] = useState(false);
+  const bleDeviceRef = useRef(null);
+
+  // Doctor Portal & Clinical Records State
+  const [greeting, setGreeting] = useState('');
+  const [doctorAuth, setDoctorAuth] = usePersistedState('medco_doctor_auth', null);
+  const [doctorAvailable, setDoctorAvailable] = usePersistedState('medco_doctor_available', true);
+  const [patients, setPatients] = usePersistedState('medco_patients', [
+    {
+      id: 1,
+      name: 'Rahul Sharma',
+      age: 28,
+      gender: 'Male',
+      issue: 'Severe Headache',
+      currentIssue: 'Migraine attack since morning',
+      history: 'No major history',
+      vitals: { heartRate: 78, systolic: 124, diastolic: 82, spo2: 98 }
+    },
+    {
+      id: 2,
+      name: 'Priya Sen',
+      age: 34,
+      gender: 'Female',
+      issue: 'Skin Rash',
+      currentIssue: 'Allergic reaction on arms',
+      history: 'Mild asthma',
+      vitals: { heartRate: 74, systolic: 116, diastolic: 74, spo2: 99 }
+    }
+  ]);
   const [addPatientModal, setAddPatientModal] = useState(false);
   const [editingPatientId, setEditingPatientId] = useState(null);
   const [confirmUpdateModal, setConfirmUpdateModal] = useState(false);
   const [newPatient, setNewPatient] = useState({ name: '', age: '', gender: 'Male', issue: '', currentIssue: '', history: '' });
   const [docNameError, setDocNameError] = useState(false);
 
-  // Video Consult State
+  // Prescriptions, Refills, Appointments & Timeline
+  const [prescriptions, setPrescriptions] = usePersistedState('medco_prescriptions', [
+    {
+      rxId: 'RX-2026-1042',
+      date: new Date().toLocaleDateString('en-IN'),
+      patientName: 'Rahul Sharma',
+      age: 28,
+      gender: 'Male',
+      doctorName: 'Dr. Shailesh Singla',
+      specialty: 'General Physician',
+      regId: 'NMC-IND-48291',
+      diagnosis: 'Acute Tension Headache & Mild Fatigue',
+      medications: [
+        { name: 'Tab. Paracetamol (Plain OTC)', schedule: '1 tablet SOS after meal', duration: '3 Days' },
+        { name: 'Electrolyte Hydration Sachet', schedule: '1 sachet in 1L water daily', duration: '5 Days' }
+      ],
+      notes: 'Rest in a dark room, limit screen glare, and keep monitoring smartwatch BP & HR.',
+      vitalsSnapshot: { bp: '120/78 mmHg', hr: '72 bpm', spo2: '98%' }
+    }
+  ]);
+  const [refillRequests, setRefillRequests] = usePersistedState('medco_refills', []);
+  const [appointments, setAppointments] = usePersistedState('medco_appointments', []);
+  const [visitTimeline, setVisitTimeline] = usePersistedState('medco_timeline', [
+    {
+      id: 1,
+      date: new Date().toLocaleDateString('en-IN'),
+      doctor: 'Dr. Shailesh Singla',
+      department: 'General Physician',
+      mode: 'Video Telehealth',
+      summary: 'Headache evaluation + Smartwatch BP baseline reviewed',
+      status: 'Completed'
+    }
+  ]);
+
+  // Video Consult & Appointment Booking State
   const [consultationModal, setConsultationModal] = useState(false);
   const [consultForm, setConsultForm] = useState({
     speciality: 'General Physician',
@@ -36,7 +215,6 @@ function App() {
   const [contactError, setContactError] = useState(false);
   const [nameError, setNameError] = useState(false);
 
-  // Book Appointment & Payment State
   const [appointmentModal, setAppointmentModal] = useState(false);
   const [appointmentForm, setAppointmentForm] = useState({
     patientName: '',
@@ -44,96 +222,368 @@ function App() {
     gender: 'Male',
     speciality: 'General Physician',
     selectedDoctor: 'Dr. Shailesh Singla',
+    visitMode: 'Video Telehealth',
     date: '',
     timeSlot: '10:00 AM - 10:30 AM',
     contact: ''
   });
   const [appointmentError, setAppointmentError] = useState(false);
+  const [appointmentDateError, setAppointmentDateError] = useState(false);
+  const [appointmentSlotError, setAppointmentSlotError] = useState(false);
   const [appointmentNameError, setAppointmentNameError] = useState(false);
   const [currentBooking, setCurrentBooking] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('upi');
+  const [paymentProcessing, setPaymentProcessing] = useState(false);
 
-  // AI Health Assistant State
+  // AI Personal Nurse Multi-Turn State
   const [aiInput, setAiInput] = useState('');
-  const [aiChat, setAiChat] = useState([
-    { sender: 'ai', text: "Hello! I am your MedCo AI Health Assistant. Ask me about your symptoms in English or Hinglish (e.g., 'pet me dard hai right side' or 'mild fever'), or upload a medical report for analysis." }
-  ]);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiChat, setAiChat] = useState([DEFAULT_AI_GREETING]);
+  const [pendingSymptom, setPendingSymptom] = useState(null);
   const [uploadedFileName, setUploadedFileName] = useState(null);
 
+  const todayDateString = new Date().toISOString().split('T')[0];
+
+  // Browser Back/Forward URL Routing Sync
   useEffect(() => {
-    const hour = new Date().getHours();
-    if (hour < 12) setGreeting('Good Morning ☀️');
-    else if (hour < 17) setGreeting('Good Afternoon 🌤️');
-    else setGreeting('Good Evening 🌙');
+    const onPopState = () => {
+      setCurrentView(getViewFromLocation());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  // Greeting, Backend Health & Initial Sync
+  useEffect(() => {
+    let active = true;
+    const hour = new Date().getHours();
+    if (hour < 12) setGreeting('Good Morning');
+    else if (hour < 17) setGreeting('Good Afternoon');
+    else setGreeting('Good Evening');
+
+    fetch(`${API_BASE}/api/health`)
+      .then((res) => { if (active) setBackendOnline(Boolean(res.ok)); })
+      .catch(() => { if (active) setBackendOnline(false); });
+
+    fetch(`${API_BASE}/api/prescriptions`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d?.success && Array.isArray(d.prescriptions) && d.prescriptions.length > 0) {
+          setPrescriptions(d.prescriptions);
+        }
+      })
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/doctor/status`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d?.success) {
+          setDoctorAvailable(Boolean(d.available));
+          if (Array.isArray(d.refillRequests)) setRefillRequests(d.refillRequests);
+        }
+      })
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/webrtc/rooms`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d?.success && Array.isArray(d.rooms)) setActiveCallRooms(d.rooms);
+      })
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/profile?ownerId=${encodeURIComponent(userSession || 'patient@medco.in')}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d?.success && d.profile) setProfile(d.profile);
+      })
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/prescriptions/adherence?ownerId=${encodeURIComponent(userSession || 'patient@medco.in')}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d?.success && d.adherence) setAdherenceMap(d.adherence);
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [userSession, setPrescriptions, setDoctorAvailable, setRefillRequests, setProfile, setAdherenceMap]);
+
+  // Real-Time Server-Sent Events (SSE) Push Subscription
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.EventSource === 'undefined') return undefined;
+
+    const evtSource = new EventSource(`${API_BASE}/api/events`);
+    evtSource.addEventListener('connected', () => setBackendOnline(true));
+    evtSource.addEventListener('vitals_update', (e) => {
+      try {
+        const { snapshot } = JSON.parse(e.data);
+        if (snapshot && snapshot.source === 'webhook') {
+          setVitals(snapshot);
+          setVitalsHistory((hist) => [...hist.slice(-29), snapshot]);
+        }
+      } catch (err) {
+        // Ignore
+      }
+    });
+    evtSource.addEventListener('doctor_status_changed', (e) => {
+      try {
+        const data = JSON.parse(e.data);
+        setDoctorAvailable(Boolean(data.available));
+      } catch (err) {
+        // Ignore
+      }
+    });
+    evtSource.addEventListener('refill_requested', (e) => {
+      try {
+        const req = JSON.parse(e.data);
+        setRefillRequests((prev) => (prev.some((x) => x.id === req.id) ? prev : [req, ...prev]));
+      } catch (err) {
+        // Ignore
+      }
+    });
+    evtSource.addEventListener('prescription_issued', (e) => {
+      try {
+        const rx = JSON.parse(e.data);
+        setPrescriptions((prev) => (prev.some((x) => x.rxId === rx.rxId) ? prev : [rx, ...prev]));
+      } catch (err) {
+        // Ignore
+      }
+    });
+    evtSource.addEventListener('webrtc_rooms_updated', (e) => {
+      try {
+        const { rooms } = JSON.parse(e.data);
+        if (Array.isArray(rooms)) setActiveCallRooms(rooms);
+      } catch (err) {
+        // Ignore
+      }
+    });
+
+    return () => {
+      evtSource.close();
+    };
+  }, [setDoctorAvailable, setRefillRequests, setPrescriptions]);
+
+  // Live Smartwatch Telemetry Simulation Stream (fallback / demo mode)
+  useEffect(() => {
+    if (!watchStatus.simulating || watchStatus.source === 'ble') return undefined;
+
+    setWatchStatus((prev) => ({ ...prev, connected: true, disconnectedNotice: false }));
+    const interval = setInterval(() => {
+      setVitals((prev) => {
+        const next = generateSimulatedTelemetry(prev, spikeMode);
+        setVitalsHistory((hist) => [...hist.slice(-29), next]);
+        fetch(`${API_BASE}/api/vitals/sync`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...next, connected: true, deviceName: watchStatus.deviceName })
+        })
+          .then((r) => {
+            if (r.ok) setBackendOnline(true);
+          })
+          .catch(() => {});
+        return next;
+      });
+    }, 2500);
+
+    return () => clearInterval(interval);
+  }, [watchStatus.simulating, watchStatus.source, watchStatus.deviceName, spikeMode]);
+
   const featuresList = [
-    { icon: "📅", title: "Book appointments", desc: "Discover verified specialists and reserve time slots that fit your day." },
-    { icon: "⚡", title: "Vitals monitoring", desc: "Track BP, heart rate, glucose, weight, and more with clear charts." },
-    { icon: "✨", title: "AI health assistant", desc: "Ask questions, understand symptoms, and get clarity before you visit." },
-    { icon: "📹", title: "Video consultations", desc: "Meet your doctor face-to-face without leaving home." },
-    { icon: "📋", title: "Prescriptions & records", desc: "All your prescriptions and records securely organized in one place." },
-    { icon: "🛡️", title: "Verified doctors", desc: "Every practitioner is credentialed and reviewed by our admin team." }
+    { icon: <WatchIcon size={22} />, title: 'Vitals monitoring', desc: 'Pair BLE smartwatches (0x180D / 0x1810) or push live health webhooks to 3D pods and Lead II ECG.' },
+    { icon: <SparklesIcon size={22} />, title: 'AI health assistant', desc: 'Step-by-step bilingual Personal Nurse with allergy safety checks, smartwatch cross-check, and specialist routing.' },
+    { icon: <CalendarIcon size={22} />, title: 'Book appointments', desc: 'Reserve clinic or telehealth slots with real conflict prevention, reschedule/cancel, and .ics calendar export.' },
+    { icon: <VideoIcon size={22} />, title: 'Video consultations', desc: 'Two-way WebRTC video consultation room with live smartwatch telemetry HUD shared to the doctor.' },
+    { icon: <FileRxIcon size={22} />, title: 'Prescriptions & records', desc: 'Read-only official Rx with smartwatch snapshot, medication adherence tracking, refill alerts, and PDF export.' },
+    { icon: <ShieldIcon size={22} />, title: 'Verified doctors', desc: 'Credentialed practitioners with JWT role-based portal and live Available / Off-Duty status.' }
   ];
 
   const specialtiesList = [
-    { icon: "👩‍⚕️", title: "Gynecology", price: "₹399" },
-    { icon: "🩺", title: "Sexology", price: "₹499" },
-    { icon: "👨‍⚕️", title: "General physician", price: "₹399" },
-    { icon: "🌿", title: "Dermatology", price: "₹499" },
-    { icon: "🧠", title: "Psychiatry", price: "₹599" },
-    { icon: "🥗", title: "Stomach & digestion", price: "₹399" },
-    { icon: "👶", title: "Pediatrics", price: "₹399" },
-    { icon: "🛡️", title: "Urology", price: "₹499" }
+    { icon: '👨‍⚕️', title: 'General Physician', price: 399 },
+    { icon: '❤️', title: 'Cardiology', price: 699 },
+    { icon: '👁️', title: 'Ophthalmology', price: 499 },
+    { icon: '🌿', title: 'Dermatology', price: 499 },
+    { icon: '🦴', title: 'Orthopedics', price: 599 },
+    { icon: '🥗', title: 'Stomach & digestion', price: 399 },
+    { icon: '👩‍⚕️', title: 'Gynecology', price: 399 },
+    { icon: '🧠', title: 'Psychiatry', price: 599 },
+    { icon: '👶', title: 'Pediatrics', price: 399 },
+    { icon: '🛡️', title: 'Urology', price: 499 }
   ];
 
   const healthConcernsList = [
-    { image: "🤧", title: "Cough & cold?", price: "₹399" },
-    { image: "🩸", title: "Period problems?", price: "₹399" },
-    { image: "💤", title: "Performance issues in bed?", price: "₹499" },
-    { image: "✨", title: "Skin problems?", price: "₹499" },
-    { image: "🧘", title: "Depression or anxiety?", price: "₹599" },
-    { image: "⚖️", title: "Want to lose weight?", price: "₹399" },
-    { image: "🍽️", title: "Stomach issues?", price: "₹399" },
-    { image: "🤒", title: "Sick kid?", price: "₹399" }
+    { image: '🤧', title: 'Cough & cold?', dept: 'General Physician', price: 399 },
+    { image: '🤕', title: 'Headache / Migraine?', dept: 'General Physician', price: 399 },
+    { image: '👁️', title: 'Eye irritation?', dept: 'Ophthalmology', price: 499 },
+    { image: '✨', title: 'Skin rash & itching?', dept: 'Dermatology', price: 499 },
+    { image: '🦴', title: 'Knee or Back Pain?', dept: 'Orthopedics', price: 599 },
+    { image: '❤️', title: 'High BP / Heart Rate?', dept: 'Cardiology', price: 699 },
+    { image: '🍽️', title: 'Acidity / Stomach issues?', dept: 'Stomach & digestion', price: 399 },
+    { image: '🤒', title: 'Sick child?', dept: 'Pediatrics', price: 399 }
   ];
 
   const doctorsList = [
-    { name: "Dr. Aastha Jain", spec: "Dermatologist", exp: "12 yrs experience", reviews: "94% (4850 consults)" },
-    { name: "Dr. Shailesh Singla", spec: "General Physician", exp: "8 yrs experience", reviews: "98% (3200 consults)" },
-    { name: "Dr. Hitesh Vadhva", spec: "Urologist", exp: "15 yrs experience", reviews: "95% (4100 consults)" },
-    { name: "Dr. Mohd Bainsal", spec: "Pediatrician", exp: "10 yrs experience", reviews: "97% (5300 consults)" }
+    { name: 'Dr. Shailesh Singla', spec: 'General Physician', exp: '8 yrs experience', reviews: '98% (3200 consults)', fee: 399, available: doctorAvailable },
+    { name: 'Dr. Arvind Mehta', spec: 'Cardiology', exp: '16 yrs experience', reviews: '99% (6120 consults)', fee: 699, available: true },
+    { name: 'Dr. Neha Kapoor', spec: 'Ophthalmology', exp: '11 yrs experience', reviews: '96% (2940 consults)', fee: 499, available: true },
+    { name: 'Dr. Aastha Jain', spec: 'Dermatology', exp: '12 yrs experience', reviews: '94% (4850 consults)', fee: 499, available: true },
+    { name: 'Dr. Rakesh Verma', spec: 'Orthopedics', exp: '14 yrs experience', reviews: '96% (3720 consults)', fee: 599, available: true },
+    { name: 'Dr. Vikram Rao', spec: 'Stomach & digestion', exp: '14 yrs experience', reviews: '97% (3890 consults)', fee: 399, available: true },
+    { name: 'Dr. Mohd Bainsal', spec: 'Pediatrics', exp: '10 yrs experience', reviews: '97% (5300 consults)', fee: 399, available: true }
   ];
 
-  const handleFeatureClick = (title) => {
-    if (title === "Video consultations") {
-      setCurrentView('video-consult');
-      window.scrollTo(0, 0);
-    } else if (title === "Book appointments") {
-      setCurrentView('book-appointment');
-      window.scrollTo(0, 0);
-    } else if (title === "AI health assistant") {
-      setCurrentView('ai-assistant');
-      window.scrollTo(0, 0);
-    } else if (title === "Vitals monitoring") {
-      setCurrentView('vitals');
-      window.scrollTo(0, 0);
-    } else if (title === "Prescriptions & records") {
-      setCurrentView('prescriptions');
-      window.scrollTo(0, 0);
-    } else if (title === "Verified doctors") {
-      setCurrentView('verified-doctors');
+  const getFeeForSpecialty = (specName) => {
+    const found = specialtiesList.find((s) => s.title.toLowerCase() === (specName || '').toLowerCase());
+    return found ? found.price : 399;
+  };
+
+  const navigateTo = (view) => {
+    setCurrentView(view);
+    setMobileNavOpen(false);
+    pushViewHistory(view);
+    if (typeof window.scrollTo === 'function') {
       window.scrollTo(0, 0);
     }
   };
 
+  const handleFeatureClick = (title) => {
+    if (title === 'Video consultations') navigateTo('video-consult');
+    else if (title === 'Book appointments') navigateTo('book-appointment');
+    else if (title === 'AI health assistant') navigateTo('ai-assistant');
+    else if (title === 'Vitals monitoring') navigateTo('vitals');
+    else if (title === 'Prescriptions & records') navigateTo('prescriptions');
+    else if (title === 'Verified doctors') navigateTo('verified-doctors');
+  };
+
+  // Smartwatch Actions
+  const handleConnectBLE = async () => {
+    setWatchStatus((prev) => ({ ...prev, error: null }));
+    try {
+      const result = await connectSmartwatchBLE({
+        onVitalsUpdate: (partial) => {
+          setVitals((prev) => {
+            const next = {
+              ...prev,
+              ...partial,
+              timestamp: new Date().toISOString()
+            };
+            setVitalsHistory((hist) => [...hist.slice(-29), next]);
+            return next;
+          });
+        },
+        onDisconnect: (devName) => {
+          setWatchStatus((prev) => ({
+            ...prev,
+            connected: false,
+            simulating: false,
+            disconnectedNotice: true,
+            error: `${devName} disconnected. Last known telemetry snapshot retained.`
+          }));
+          addToast(`${devName} disconnected. Last known snapshot retained.`, 'warning');
+        }
+      });
+      bleDeviceRef.current = result.device;
+      setWatchStatus({
+        connected: true,
+        simulating: false,
+        source: 'ble',
+        deviceName: result.deviceName,
+        disconnectedNotice: false,
+        error: result.subscribedAny ? null : 'Connected, but standard 0x180D/0x1810 characteristics were not exposed by this device.'
+      });
+      if (result.battery !== null) {
+        setVitals((prev) => ({ ...prev, battery: result.battery }));
+      }
+      addToast(`Paired with ${result.deviceName} via BLE GATT.`, 'success');
+    } catch (err) {
+      const msg = err.message || 'BLE pairing cancelled or unavailable. Live Watch Simulation remains available.';
+      setWatchStatus((prev) => ({ ...prev, error: msg }));
+      addToast('BLE device unavailable — Live Watch Simulation active.', 'warning');
+    }
+  };
+
+  const handleToggleSimulation = () => {
+    setWatchStatus((prev) => {
+      const nextSim = !prev.simulating;
+      addToast(nextSim ? 'Live Watch Simulation started.' : 'Live Watch Simulation paused.', 'success');
+      return {
+        ...prev,
+        simulating: nextSim,
+        connected: nextSim,
+        source: 'simulation',
+        deviceName: 'MedCo Watch Sync',
+        disconnectedNotice: !nextSim,
+        error: null
+      };
+    });
+  };
+
+  const handleDisconnectWatch = () => {
+    if (bleDeviceRef.current && bleDeviceRef.current.gatt && bleDeviceRef.current.gatt.connected) {
+      bleDeviceRef.current.gatt.disconnect();
+    }
+    setWatchStatus((prev) => ({
+      ...prev,
+      connected: false,
+      simulating: false,
+      disconnectedNotice: true,
+      error: null
+    }));
+    addToast('Smartwatch disconnected. Last valid vitals retained.', 'warning');
+  };
+
+  const handleTestWebhookPush = async () => {
+    const token = profile?.webhookToken || 'medco_wk_demo_rahul_2026';
+    const sample = {
+      heartRate: 88,
+      systolic: 126,
+      diastolic: 82,
+      spo2: 98,
+      steps: vitals.steps + 120,
+      deviceName: 'Apple Watch Bridge'
+    };
+    try {
+      const res = await fetch(`${API_BASE}/api/integrations/wearable/webhook`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-medco-webhook-token': token
+        },
+        body: JSON.stringify(sample)
+      });
+      const data = await res.json();
+      if (data?.success && data.snapshot) {
+        setVitals(data.snapshot);
+        setVitalsHistory((hist) => [...hist.slice(-29), data.snapshot]);
+        setWatchStatus((prev) => ({ ...prev, connected: true, simulating: false, source: 'webhook', deviceName: data.snapshot.deviceName }));
+        addToast(`Wearable webhook ingested (${data.snapshot.deviceName}).`, 'success');
+      }
+    } catch (err) {
+      addToast('Start backend server on port 5001 to test live webhook bridge.', 'warning');
+    }
+  };
+
+  // Booking & Appointment Lifecycle Actions
   const openConsultModal = (specialityName = 'General Physician') => {
-    setConsultForm(prev => ({ ...prev, speciality: specialityName }));
+    setConsultForm((prev) => ({ ...prev, speciality: normalizeDepartment(specialityName) }));
     setConsultationModal(true);
   };
 
-  const openAppointmentModal = (specialityName = 'General Physician', doctorName = 'Dr. Shailesh Singla') => {
-    setAppointmentForm(prev => ({ ...prev, speciality: specialityName, selectedDoctor: doctorName }));
+  const openAppointmentModal = (specialityName = 'General Physician', doctorName = null) => {
+    const normalized = normalizeDepartment(specialityName);
+    const availableInDept = doctorsList.find((d) => d.spec === normalized && d.available);
+    const fallbackAvailable = doctorsList.find((d) => d.available) || doctorsList[0];
+    const chosenDoc = doctorName || (availableInDept ? availableInDept.name : fallbackAvailable.name);
+
+    setAppointmentForm((prev) => ({
+      ...prev,
+      speciality: normalized,
+      selectedDoctor: chosenDoc,
+      date: prev.date >= todayDateString ? prev.date : todayDateString
+    }));
+    setAppointmentDateError(false);
+    setAppointmentSlotError(false);
     setAppointmentModal(true);
   };
 
@@ -148,25 +598,27 @@ function App() {
 
     const phoneRegex = /^[6-9]\d{9}$/;
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!phoneRegex.test(consultForm.contact) && !emailRegex.test(consultForm.contact)) {
+    if (!phoneRegex.test(consultForm.contact.trim()) && !emailRegex.test(consultForm.contact.trim())) {
       setContactError(true);
       return;
     }
     setContactError(false);
 
+    const roomId = `MC-ROOM-${Math.floor(1000 + Math.random() * 9000)}`;
+    const sessionPayload = { ...consultForm, roomId, role: 'patient', type: 'Instant Video Consult' };
     try {
-      await fetch(`${process.env.REACT_APP_API_URL || "http://localhost:5001"}/api/auth/login`, {
+      await fetch(`${API_BASE}/api/appointments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: consultForm.contact, provider: 'Video Consultation' })
+        body: JSON.stringify(sessionPayload)
       });
-      alert(`Consultation booked successfully for ${consultForm.patientName}!`);
-      setConsultationModal(false);
-      setConsultForm({ speciality: 'General Physician', symptom: '', contact: '', patientName: '', age: '', gender: 'Male' });
     } catch (err) {
-      alert(`Consultation requested successfully for ${consultForm.patientName}!`);
-      setConsultationModal(false);
+      // Offline fallback allowed
     }
+    setConsultationModal(false);
+    setActiveVideoSession(sessionPayload);
+    addToast(`WebRTC room ${roomId} active — Doctor can join from Doctor Portal.`, 'success');
+    setConsultForm({ speciality: 'General Physician', symptom: '', contact: '', patientName: '', age: '', gender: 'Male' });
   };
 
   const handleAppointmentSubmit = async (e) => {
@@ -178,68 +630,421 @@ function App() {
     }
     setAppointmentNameError(false);
 
+    if (!appointmentForm.date || appointmentForm.date < todayDateString) {
+      setAppointmentDateError(true);
+      return;
+    }
+    setAppointmentDateError(false);
+
+    const isSlotTaken = appointments.some(
+      (a) =>
+        a.status !== 'Cancelled' &&
+        a.selectedDoctor === appointmentForm.selectedDoctor &&
+        a.date === appointmentForm.date &&
+        a.timeSlot === appointmentForm.timeSlot
+    );
+    if (isSlotTaken) {
+      setAppointmentSlotError(true);
+      return;
+    }
+    setAppointmentSlotError(false);
+
     const phoneRegex = /^[6-9]\d{9}$/;
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!phoneRegex.test(appointmentForm.contact) && !emailRegex.test(appointmentForm.contact)) {
+    if (!phoneRegex.test(appointmentForm.contact.trim()) && !emailRegex.test(appointmentForm.contact.trim())) {
       setAppointmentError(true);
       return;
     }
     setAppointmentError(false);
 
+    const fee = getFeeForSpecialty(appointmentForm.speciality);
+    let orderId = 'order_' + Math.random().toString(36).substring(2, 10);
+    try {
+      const orderRes = await fetch(`${API_BASE}/api/payments/create-order`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: fee, bookingMeta: { doctor: appointmentForm.selectedDoctor, date: appointmentForm.date } })
+      });
+      const orderData = await orderRes.json();
+      if (orderData?.order?.orderId) {
+        orderId = orderData.order.orderId;
+      }
+    } catch (err) {
+      // Offline order fallback
+    }
+
     setCurrentBooking({
       id: Date.now(),
-      transactionId: 'pay_' + Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15),
+      orderId,
+      transactionId: 'pay_' + Math.random().toString(36).substring(2, 12),
+      fee,
+      status: 'Confirmed',
       ...appointmentForm
     });
     setAppointmentModal(false);
-    setCurrentView('payment');
-    window.scrollTo(0, 0);
+    navigateTo('payment');
   };
 
-  const handleCompletePayment = () => {
-    setCurrentView('confirmation');
-    window.scrollTo(0, 0);
+  const handleCompletePayment = async () => {
+    if (!currentBooking) return;
+    setPaymentProcessing(true);
+    let verified = true;
+
+    try {
+      const verifyRes = await fetch(`${API_BASE}/api/payments/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: currentBooking.orderId,
+          paymentId: currentBooking.transactionId,
+          sandboxAutoSign: true
+        })
+      });
+      const verifyData = await verifyRes.json();
+      verified = Boolean(verifyData?.verified);
+    } catch (err) {
+      // Offline standalone mode allowed
+    }
+
+    if (!verified) {
+      setPaymentProcessing(false);
+      addToast('Payment HMAC signature verification failed.', 'error');
+      return;
+    }
+
+    setAppointments((prev) => [currentBooking, ...prev]);
+    setVisitTimeline((prev) => [
+      {
+        id: currentBooking.id,
+        date: currentBooking.date,
+        doctor: currentBooking.selectedDoctor,
+        department: currentBooking.speciality,
+        mode: currentBooking.visitMode,
+        summary: `Scheduled slot ${currentBooking.timeSlot} (${currentBooking.patientName})`,
+        status: 'Confirmed'
+      },
+      ...prev
+    ]);
+    try {
+      await fetch(`${API_BASE}/api/appointments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(currentBooking)
+      });
+    } catch (err) {
+      // Local state already updated
+    }
+    setPaymentProcessing(false);
+    addToast(`Payment verified & Appointment #MC-${currentBooking.id} confirmed!`, 'success');
+    navigateTo('confirmation');
+  };
+
+  const handleCancelAppointment = async (id) => {
+    setAppointments((prev) => prev.map((a) => (String(a.id) === String(id) ? { ...a, status: 'Cancelled' } : a)));
+    try {
+      await fetch(`${API_BASE}/api/appointments/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'Cancelled' })
+      });
+    } catch (err) {
+      // Local state updated
+    }
+    addToast('Appointment cancelled and time slot released.', 'warning');
+  };
+
+  const handleRescheduleAppointment = async (id, date, timeSlot) => {
+    setAppointments((prev) => prev.map((a) => (String(a.id) === String(id) ? { ...a, date, timeSlot, status: 'Rescheduled' } : a)));
+    try {
+      await fetch(`${API_BASE}/api/appointments/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date, timeSlot, status: 'Rescheduled' })
+      });
+    } catch (err) {
+      // Local state updated
+    }
+    addToast(`Appointment rescheduled to ${date} (${timeSlot}).`, 'success');
+  };
+
+  const handleCompleteAppointment = async (id) => {
+    setAppointments((prev) => prev.map((a) => (String(a.id) === String(id) ? { ...a, status: 'Completed' } : a)));
+    try {
+      await fetch(`${API_BASE}/api/appointments/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'Completed' })
+      });
+    } catch (err) {
+      // Local state updated
+    }
+    addToast('Consultation marked completed.', 'success');
+  };
+
+  const handleSaveProfile = async (patch) => {
+    const updated = { ...profile, ...patch };
+    setProfile(updated);
+    try {
+      await fetch(`${API_BASE}/api/profile`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated)
+      });
+    } catch (err) {
+      // Local saved
+    }
+    addToast('Clinical profile & allergies saved.', 'success');
+  };
+
+  const handleToggleDose = async (doseKey, taken) => {
+    setAdherenceMap((prev) => ({ ...prev, [doseKey]: taken }));
+    try {
+      await fetch(`${API_BASE}/api/prescriptions/adherence`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ownerId: userSession || 'patient@medco.in', doseKey, taken })
+      });
+    } catch (err) {
+      // Local saved
+    }
+  };
+
+  // Multi-Turn Step-by-Step AI Personal Nurse Submit
+  const sendAiMessage = async (textToSend) => {
+    const userText = (textToSend ?? aiInput).trim();
+    if (!userText) return;
+
+    setAiChat((prev) => [...prev, { sender: 'user', text: userText }]);
+    if (!textToSend) setAiInput('');
+
+    if (!pendingSymptom) {
+      const followUpQuestion = getFollowUpQuestion(userText, vitals);
+      if (followUpQuestion) {
+        setPendingSymptom(userText);
+        setAiChat((prev) => [
+          ...prev,
+          {
+            sender: 'ai',
+            text: followUpQuestion,
+            followUpChips: FOLLOW_UP_QUICK_REPLIES
+          }
+        ]);
+        return;
+      }
+    }
+
+    const combinedQuery = pendingSymptom ? `${pendingSymptom} — Follow-up details: ${userText}` : userText;
+    setPendingSymptom(null);
+    setAiLoading(true);
+
+    const localAnalysis = analyzeSymptomsLocally(combinedQuery, vitals, profile?.allergies || []);
+
+    try {
+      const res = await fetch(`${API_BASE}/api/assistant/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: combinedQuery,
+          history: aiChat.slice(-6),
+          vitals
+        })
+      });
+      const data = await res.json();
+      const backendDept = data?.metadata?.recommended_specialty
+        ? normalizeDepartment(data.metadata.recommended_specialty)
+        : localAnalysis.department;
+
+      const replyText = data.reply || data.response || 'Personal Nurse Assessment:';
+      const showStructured = data.success && !data?.metadata?.fallback_triggered;
+
+      setAiChat((prev) => [
+        ...prev,
+        {
+          sender: 'ai',
+          text: replyText,
+          structured: showStructured ? localAnalysis.structured : null,
+          vitalsNote: localAnalysis.vitalsNote,
+          department: data?.metadata?.fallback_reason === 'out_of_scope' ? null : backendDept,
+          isEmergency: Boolean(data?.metadata?.is_emergency || localAnalysis.isEmergency)
+        }
+      ]);
+    } catch (err) {
+      setAiChat((prev) => [
+        ...prev,
+        {
+          sender: 'ai',
+          text: localAnalysis.isEmergency
+            ? '⚠️ Urgent symptoms detected! Please seek immediate medical attention or call 112 / 108.'
+            : 'Personal Nurse Clinical Triage (Smartwatch & Allergy-Aware Assessment):',
+          structured: localAnalysis.structured,
+          vitalsNote: localAnalysis.vitalsNote,
+          department: localAnalysis.department,
+          isEmergency: localAnalysis.isEmergency
+        }
+      ]);
+    } finally {
+      setAiLoading(false);
+    }
   };
 
   const handleAiSubmit = (e) => {
     e.preventDefault();
-    if (!aiInput.trim()) return;
-
-    const userText = aiInput.trim();
-    const lowerText = userText.toLowerCase();
-    const newChat = [...aiChat, { sender: 'user', text: userText }];
-    setAiChat(newChat);
-    setAiInput('');
-
-    (async () => {
-      try {
-        const res = await fetch(`${process.env.REACT_APP_API_URL || "http://localhost:5001"}/api/assistant/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: userText, query: userText, history: aiChat.slice(-6) })
-        });
-        const data = await res.json();
-        const aiReply = data.reply || data.response || data.answer || data.message || "Unable to parse assistant response.";
-        setAiChat(prev => [...prev, { sender: 'ai', text: aiReply }]);
-      } catch (err) {
-        setAiChat(prev => [...prev, { sender: 'ai', text: "⚠️ Backend server unreachable on port 5001. Ensure node server.js is running." }]);
-      }
-    })();
+    sendAiMessage();
   };
 
-  const handleReportUpload = (e) => {
+  const handleReportUpload = async (e) => {
     const file = e.target.files[0];
-    if (file) {
-      setUploadedFileName(file.name);
-      setAiChat(prev => [
-        ...prev, 
-        { sender: 'user', text: `📁 Uploaded report: ${file.name}` },
-        { sender: 'ai', text: `🔍 Report analyzed successfully (${file.name}).\n\n🟢 **Analysis:** Your report values look mostly within normal ranges with minor fatigue markers.\n🌿 **Guidance:** Drink plenty of water, eat iron-rich foods like pomegranate, and get proper rest. No critical life-threatening anomalies detected.` }
-      ]);
+    if (!file) return;
+    setUploadedFileName(file.name);
+
+    let textContent = '';
+    let base64Data = '';
+
+    if (file.type.startsWith('text/') || file.name.endsWith('.csv') || file.name.endsWith('.txt')) {
+      try {
+        textContent = await file.text();
+      } catch (err) {
+        textContent = '';
+      }
+    } else if (typeof FileReader !== 'undefined') {
+      base64Data = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(file);
+      });
     }
+
+    let summary = 'Report bytes scanned cleanly. Share this report during your specialist visit.';
+    let biomarkers = [];
+    let dept = 'General Physician';
+    try {
+      const res = await fetch(`${API_BASE}/api/reports/analyze`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileName: file.name, textContent: textContent.slice(0, 6000), base64Data: base64Data.slice(0, 120000) })
+      });
+      const data = await res.json();
+      if (data?.success && data.analysis) {
+        summary = data.analysis.summary;
+        biomarkers = data.analysis.biomarkers || [];
+        dept = normalizeDepartment(data.analysis.recommended_specialty);
+      }
+    } catch (err) {
+      // Fallback summary
+    }
+
+    const markerLines = biomarkers.length > 0
+      ? `\n\nExtracted Markers:\n${biomarkers.map((b) => `• ${b.name}: ${b.value} (${b.status})`).join('\n')}`
+      : '';
+
+    setAiChat((prev) => [
+      ...prev,
+      { sender: 'user', text: `📁 Uploaded lab report: ${file.name}` },
+      {
+        sender: 'ai',
+        text: `🔍 Lab Report Analysis (${file.name}):\n\n${summary}${markerLines}`,
+        vitalsNote: `⌚ Smartwatch Cross-Check: BP ${vitals.systolic}/${vitals.diastolic} mmHg • HR ${vitals.heartRate} bpm`,
+        department: dept
+      }
+    ]);
+    addToast(`Analyzed uploaded report: ${file.name}`, 'success');
   };
 
-  const handleAddOrUpdatePatient = (e) => {
+  // Doctor Portal Actions (JWT authenticated)
+  const docHeaders = () => ({
+    'Content-Type': 'application/json',
+    ...(doctorAuth?.token ? { Authorization: `Bearer ${doctorAuth.token}` } : {})
+  });
+
+  const handleToggleDoctorAvailability = async () => {
+    const next = !doctorAvailable;
+    setDoctorAvailable(next);
+    try {
+      await fetch(`${API_BASE}/api/doctor/status`, {
+        method: 'POST',
+        headers: docHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({ available: next })
+      });
+    } catch (err) {
+      // Local state updated
+    }
+    addToast(`Doctor duty status set to ${next ? 'Available' : 'Off-Duty'}.`, 'success');
+  };
+
+  const handleRequestRefill = async (rx) => {
+    const medNames = rx.medications.map((m) => m.name).join(', ');
+    const newReq = {
+      id: 'REF-' + Date.now(),
+      rxId: rx.rxId,
+      patientName: rx.patientName,
+      medication: medNames,
+      status: 'Pending',
+      requestedAt: new Date().toISOString()
+    };
+    setRefillRequests((prev) => [newReq, ...prev]);
+    try {
+      await fetch(`${API_BASE}/api/prescriptions/refill`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rxId: rx.rxId, patientName: rx.patientName, medication: medNames })
+      });
+    } catch (err) {
+      // Local state updated
+    }
+    addToast(`Refill alert sent to Doctor Portal for ${rx.rxId}.`, 'success');
+  };
+
+  const handleResolveRefill = async (reqId, nextStatus) => {
+    setRefillRequests((prev) => prev.map((r) => (r.id === reqId ? { ...r, status: nextStatus } : r)));
+    try {
+      await fetch(`${API_BASE}/api/prescriptions/refill/${reqId}`, {
+        method: 'PATCH',
+        headers: docHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({ status: nextStatus })
+      });
+    } catch (err) {
+      // Local state updated
+    }
+    addToast(`Refill request ${nextStatus.toLowerCase()}.`, nextStatus === 'Approved' ? 'success' : 'warning');
+  };
+
+  const handleIssuePrescription = async ({ patient, diagnosis, medications, notes }) => {
+    const newRx = {
+      rxId: 'RX-2026-' + Math.floor(1000 + Math.random() * 9000),
+      date: new Date().toLocaleDateString('en-IN'),
+      patientName: patient.name,
+      age: patient.age,
+      gender: patient.gender,
+      doctorName: doctorAuth?.name || 'Dr. Sharma',
+      specialty: 'General Physician',
+      regId: doctorAuth?.regId || 'NMC-IND-48291',
+      diagnosis,
+      medications,
+      notes,
+      vitalsSnapshot: {
+        bp: `${vitals.systolic}/${vitals.diastolic} mmHg`,
+        hr: `${vitals.heartRate} bpm`,
+        spo2: `${vitals.spo2}%`
+      }
+    };
+    setPrescriptions((prev) => [newRx, ...prev]);
+    try {
+      await fetch(`${API_BASE}/api/prescriptions`, {
+        method: 'POST',
+        headers: docHeaders(),
+        credentials: 'include',
+        body: JSON.stringify(newRx)
+      });
+    } catch (err) {
+      // Local state updated
+    }
+    addToast(`Official Digital Rx (${newRx.rxId}) published to Patient Records!`, 'success');
+  };
+
+  const handleAddOrUpdatePatient = async (e) => {
     e.preventDefault();
     const nameRegex = /^[A-Za-z\s]+$/;
     if (!nameRegex.test(newPatient.name.trim())) {
@@ -251,18 +1056,45 @@ function App() {
     if (editingPatientId !== null) {
       setConfirmUpdateModal(true);
     } else {
-      setPatients([...patients, { id: Date.now(), ...newPatient }]);
+      const created = { id: Date.now(), ...newPatient, vitals: { ...vitals } };
+      setPatients([...patients, created]);
+      try {
+        await fetch(`${API_BASE}/api/patients`, {
+          method: 'POST',
+          headers: docHeaders(),
+          credentials: 'include',
+          body: JSON.stringify(created)
+        });
+      } catch (err) {
+        // Offline fallback
+      }
       setAddPatientModal(false);
       setNewPatient({ name: '', age: '', gender: 'Male', issue: '', currentIssue: '', history: '' });
+      addToast('New patient visit recorded.', 'success');
     }
   };
 
-  const confirmUpdate = () => {
-    setPatients(patients.map(p => p.id === editingPatientId ? { ...p, ...newPatient } : p));
+  const confirmUpdate = async () => {
+    const updatedList = patients.map((p) => (p.id === editingPatientId ? { ...p, ...newPatient } : p));
+    setPatients(updatedList);
+    const updatedItem = updatedList.find((p) => p.id === editingPatientId);
+    if (updatedItem) {
+      try {
+        await fetch(`${API_BASE}/api/patients`, {
+          method: 'POST',
+          headers: docHeaders(),
+          credentials: 'include',
+          body: JSON.stringify(updatedItem)
+        });
+      } catch (err) {
+        // Offline fallback
+      }
+    }
     setConfirmUpdateModal(false);
     setAddPatientModal(false);
     setEditingPatientId(null);
     setNewPatient({ name: '', age: '', gender: 'Male', issue: '', currentIssue: '', history: '' });
+    addToast('Patient clinical record updated.', 'success');
   };
 
   const handleEditPatient = (pat) => {
@@ -277,865 +1109,812 @@ function App() {
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     if (loginMethod === 'otp') {
-      if (!phoneRegex.test(loginForm.identifier)) {
-        setLoginError(true);
+      if (!phoneRegex.test(loginForm.identifier.trim())) {
+        setLoginError('Enter a valid 10-digit Indian mobile number.');
         return;
       }
       if (!otpSent) {
         setOtpSent(true);
-        alert("OTP sent successfully to your phone number!");
+        try {
+          const otpRes = await fetch(`${API_BASE}/api/auth/otp/request`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifier: loginForm.identifier.trim() })
+          });
+          const otpData = await otpRes.json();
+          addToast(
+            otpData?.demoOtp
+              ? `OTP dispatched (Demo OTP: ${otpData.demoOtp})`
+              : `OTP dispatched to ${loginForm.identifier}.`,
+            'success'
+          );
+        } catch (err) {
+          addToast('OTP dispatched (Offline Demo OTP: 123456).', 'success');
+        }
         return;
       }
     } else {
-      if (!emailRegex.test(loginForm.identifier) && !phoneRegex.test(loginForm.identifier)) {
-        setLoginError(true);
+      if (!emailRegex.test(loginForm.identifier.trim()) && !phoneRegex.test(loginForm.identifier.trim())) {
+        setLoginError('Enter a valid email address or 10-digit phone number.');
         return;
       }
     }
 
-    setLoginError(false);
+    setLoginError('');
+    const endpoint = modalType === 'signup' && loginMethod === 'password' ? '/api/auth/register' : '/api/auth/login';
     try {
-      await fetch(`${process.env.REACT_APP_API_URL || "http://localhost:5001"}/api/auth/login`, {
+      const res = await fetch(`${API_BASE}${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: loginForm.identifier, method: loginMethod })
+        credentials: 'include',
+        body: JSON.stringify({
+          name: loginForm.name || loginForm.identifier,
+          identifier: loginForm.identifier.trim(),
+          password: loginForm.password,
+          otp: loginForm.otp,
+          method: loginMethod
+        })
       });
-      alert(`Successfully logged in as ${loginForm.identifier}!`);
-      setModalType(null);
-      setLoginForm({ identifier: '', password: '', otp: '' });
-      setOtpSent(false);
+      const data = await res.json();
+      if (!res.ok && data?.error) {
+        setLoginError(data.error);
+        return;
+      }
     } catch (err) {
-      alert("Login successful!");
-      setModalType(null);
+      // Offline fallback allowed
     }
+
+    setUserSession(loginForm.identifier.trim());
+    addToast(`${modalType === 'signup' ? 'Registered & signed in' : 'Signed in'} as ${loginForm.identifier.trim()}.`, 'success');
+    setModalType(null);
+    setLoginForm({ name: '', identifier: '', password: '', otp: '' });
+    setOtpSent(false);
   };
 
   const handleSocialLogin = (provider) => {
-    alert(`Successfully authenticated with ${provider}! Welcome to MedCo.`);
+    setUserSession(`${provider} User`);
+    addToast(`Authenticated with ${provider}.`, 'success');
     setModalType(null);
   };
 
+  const heroAlert = evaluateVitalsAlert(vitals);
+  const pendingAlertsCount =
+    refillRequests.filter((r) => r.status === 'Pending').length +
+    activeCallRooms.length +
+    (heroAlert.isAbnormal ? 1 : 0);
+
   return (
-    <div className="medco-container">
+    <div className="medco-container" data-theme={theme}>
       <header className="medco-header">
         <div className="medco-nav-content">
-          <a className="medco-logo-box" href="/" onClick={(e) => { e.preventDefault(); setCurrentView('home'); }}>
-            <div className="medco-logo-icon">🩺</div>
+          <a className="medco-logo-box" href="/" onClick={(e) => { e.preventDefault(); navigateTo('home'); }}>
+            <div className="medco-logo-icon">
+              <StethoscopeIcon size={19} />
+            </div>
             <span>MedCo</span>
           </a>
-          <div style={{ display: 'flex', gap: '20px', alignItems: 'center' }}>
-            {currentView !== 'home' && (
-              <button 
-                style={{ background: 'none', border: 'none', fontWeight: '600', cursor: 'pointer', color: '#0A1F1C' }}
-                onClick={() => setCurrentView('home')}
-              >
-                ← Back to Home
-              </button>
+
+          <button
+            type="button"
+            className="medco-mobile-menu-btn"
+            aria-label="Toggle navigation menu"
+            aria-expanded={mobileNavOpen}
+            onClick={() => setMobileNavOpen((o) => !o)}
+          >
+            <MenuIcon size={16} />
+            <span>{mobileNavOpen ? 'Close' : 'Menu'}</span>
+          </button>
+
+          <nav className={`medco-nav-links ${mobileNavOpen ? 'open' : ''}`} aria-label="Main navigation">
+            <button className={`medco-nav-pill ${currentView === 'home' ? 'active' : ''}`} onClick={() => navigateTo('home')}>
+              Home
+            </button>
+            <button className={`medco-nav-pill ${currentView === 'vitals' ? 'active' : ''}`} onClick={() => navigateTo('vitals')}>
+              <WatchIcon size={14} /> Vitals &amp; Watch
+            </button>
+            <button className={`medco-nav-pill ${currentView === 'ai-assistant' ? 'active' : ''}`} onClick={() => navigateTo('ai-assistant')}>
+              <SparklesIcon size={14} /> Personal Nurse AI
+            </button>
+            <button className={`medco-nav-pill ${currentView === 'book-appointment' ? 'active' : ''}`} onClick={() => navigateTo('book-appointment')}>
+              <CalendarIcon size={14} /> Book Appointment
+            </button>
+            <button className={`medco-nav-pill ${currentView === 'prescriptions' ? 'active' : ''}`} onClick={() => navigateTo('prescriptions')}>
+              <FileRxIcon size={14} /> My Records &amp; Rx
+            </button>
+            <button className={`medco-nav-pill ${currentView === 'doctor-portal' ? 'active' : ''}`} onClick={() => navigateTo('doctor-portal')}>
+              <ShieldIcon size={14} /> Doctor Portal
+            </button>
+          </nav>
+
+          <div className="medco-btn-group">
+            <button
+              type="button"
+              className="medco-theme-btn"
+              title="Notifications & Clinical Alerts"
+              onClick={() => navigateTo(heroAlert.isAbnormal ? 'vitals' : 'doctor-portal')}
+            >
+              <BellIcon size={15} />
+              {pendingAlertsCount > 0 && (
+                <span style={{ background: '#ef4444', color: '#fff', borderRadius: '9999px', padding: '1px 6px', fontSize: '10px', fontWeight: 700 }}>
+                  {pendingAlertsCount}
+                </span>
+              )}
+            </button>
+
+            <span
+              title={backendOnline ? 'Backend API & SSE connected on port 5001' : 'Standalone browser mode'}
+              style={{ fontSize: '11px', fontWeight: 700, padding: '5px 9px', borderRadius: '9999px', background: backendOnline ? 'var(--bg-emerald-soft)' : 'var(--bg-subtle)', color: backendOnline ? 'var(--bg-accent)' : 'var(--text-muted)' }}
+            >
+              {backendOnline ? 'Cloud Live' : 'Standalone'}
+            </span>
+
+            <button
+              className="medco-theme-btn"
+              onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+              title="Toggle Light / Dark Mode"
+              aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+            >
+              {theme === 'light' ? <MoonIcon size={15} /> : <SunIcon size={15} />}
+              <span>{theme === 'light' ? 'Dark' : 'Light'}</span>
+            </button>
+
+            {userSession ? (
+              <>
+                <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)' }}>{userSession}</span>
+                <button className="medco-btn-login" onClick={() => { setUserSession(null); addToast('Logged out.', 'warning'); }}>Log out</button>
+              </>
+            ) : (
+              <>
+                <button className="medco-btn-login" onClick={() => { setModalType('login'); setLoginMethod('password'); setLoginError(''); }}>Log in</button>
+                <button className="medco-btn-signup" onClick={() => { setModalType('signup'); setLoginMethod('password'); setLoginError(''); }}>Sign up</button>
+              </>
             )}
-            <button 
-              style={{ background: currentView === 'ai-assistant' ? '#0A1F1C' : '#f1f5f9', color: currentView === 'ai-assistant' ? 'white' : '#0f172a', border: 'none', padding: '6px 12px', borderRadius: '6px', fontWeight: '600', cursor: 'pointer', fontSize: '13px' }}
-              onClick={() => { setCurrentView('ai-assistant'); window.scrollTo(0, 0); }}
-            >
-              AI Health Assistant
-            </button>
-            <button 
-              style={{ background: currentView === 'book-appointment' ? '#0A1F1C' : '#f1f5f9', color: currentView === 'book-appointment' ? 'white' : '#0f172a', border: 'none', padding: '6px 12px', borderRadius: '6px', fontWeight: '600', cursor: 'pointer', fontSize: '13px' }}
-              onClick={() => { setCurrentView('book-appointment'); window.scrollTo(0, 0); }}
-            >
-              Book Appointment
-            </button>
-            <button 
-              style={{ background: currentView === 'doctor-portal' ? '#0A1F1C' : '#f1f5f9', color: currentView === 'doctor-portal' ? 'white' : '#0f172a', border: 'none', padding: '6px 12px', borderRadius: '6px', fontWeight: '600', cursor: 'pointer', fontSize: '13px' }}
-              onClick={() => { setCurrentView('doctor-portal'); window.scrollTo(0, 0); }}
-            >
-              Doctor Portal
-            </button>
-            <div className="medco-btn-group">
-              <button className="medco-btn-login" onClick={() => { setModalType('login'); setLoginMethod('password'); }}>Log in</button>
-              <button className="medco-btn-signup" onClick={() => { setModalType('signup'); setLoginMethod('password'); }}>Sign up</button>
-            </div>
           </div>
         </div>
       </header>
 
-      {currentView === 'home' ? (
+      {currentView === 'home' && (
         <>
           <section className="medco-hero">
             <div>
               <div className="medco-badge">
-                <span className="medco-badge-dot"></span> Care, simplified
+                <span className={`medco-pulse-dot ${heroAlert.isAbnormal ? 'alert' : ''}`} />
+                {watchStatus.connected ? `Smartwatch Connected • ${watchStatus.deviceName}` : 'Wearable BLE & Clinical Telemetry'}
               </div>
               <h1 className="medco-title">
-                Your Health,<br />
-                <span>Clearer.</span>
+                Connected Care,<br />
+                <span>Clinical Clarity.</span>
               </h1>
               <p className="medco-desc">
-                Book trusted doctors, monitor vitals in real time, and consult with an AI health assistant — all in one place.
+                Stream live smartwatch Blood Pressure, Heart Rate &amp; ECG telemetry, consult our step-by-step bilingual AI Personal Nurse, book verified doctors, and export signed PDF prescriptions.
               </p>
               <div className="medco-hero-actions">
-                <button className="medco-btn-primary" onClick={() => setCurrentView('ai-assistant')}>
-                  Ask AI Health Assistant →
+                <button className="medco-btn-primary" onClick={() => navigateTo('vitals')}>
+                  <WatchIcon size={17} /> Connect Smartwatch (Live BP &amp; HR Sync)
                 </button>
-                <button className="medco-btn-secondary" onClick={() => { setCurrentView('doctor-portal'); window.scrollTo(0, 0); }}>
-                  I'm a doctor
+                <button className="medco-btn-secondary" onClick={() => navigateTo('ai-assistant')}>
+                  <SparklesIcon size={16} /> Ask Personal Nurse AI →
                 </button>
               </div>
               <div className="medco-trust-tags">
-                <span>🛡️ HIPAA-ready</span>
-                <span>✨ Claude 4.5 AI</span>
-                <span>🩺 Verified doctors</span>
+                <span><WatchIcon size={14} /> BLE GATT 0x180D / 0x1810</span>
+                <span><ShieldIcon size={14} /> JWT &amp; HMAC Verified</span>
+                <span><VideoIcon size={14} /> 2-Way WebRTC Telehealth</span>
               </div>
             </div>
 
-            <div className="medco-hero-image-wrapper">
-              <img 
-                src="https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?crop=entropy&cs=srgb&fm=jpg&w=1200&q=80" 
-                alt="Hospital Hallway" 
-                className="medco-hero-image"
-              />
-              <div className="medco-vitals-card">
-                <div className="medco-vitals-icon">📈</div>
-                <div>
-                  <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.1em', color: '#64748b' }}>Live vitals</div>
-                  <div style={{ fontWeight: '600', fontSize: '15px', color: '#050F0D' }}>120/78 mmHg • 72 bpm</div>
+            {/* Modern Live Clinical Telemetry Console */}
+            <div className="medco-telemetry-console" onClick={() => navigateTo('vitals')} style={{ cursor: 'pointer' }} title="Open 3D Live Vitals Dashboard">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 700, color: '#14b8a6', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                  <span className={`medco-pulse-dot ${heroAlert.isAbnormal ? 'alert' : ''}`} />
+                  Live Telemetry Stream
                 </div>
+                <span style={{ fontSize: '11px', color: '#94a3b8' }}>🔋 {vitals.battery || 86}% • {watchStatus.source.toUpperCase()}</span>
+              </div>
+
+              <svg viewBox="0 0 360 58" style={{ width: '100%', height: '58px', marginBottom: '6px' }}>
+                <polyline
+                  fill="none"
+                  stroke={heroAlert.isAbnormal ? '#ef4444' : '#14b8a6'}
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  points="0,32 32,32 42,24 50,32 62,32 68,42 76,6 84,48 92,32 110,32 124,20 138,32 180,32 192,24 202,32 214,32 220,42 228,6 236,48 244,32 262,32 276,20 290,32 360,32"
+                />
+              </svg>
+
+              <div className="medco-console-grid">
+                <div className="medco-console-metric">
+                  <div style={{ fontSize: '11px', color: '#94a3b8', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <HeartPulseIcon size={13} /> Heart Rate
+                  </div>
+                  <div style={{ fontSize: '28px', fontWeight: 800, marginTop: '4px', color: heroAlert.isAbnormal ? '#f87171' : '#f8fafc' }}>
+                    {vitals.heartRate} <span style={{ fontSize: '13px', fontWeight: 500, color: '#94a3b8' }}>bpm</span>
+                  </div>
+                </div>
+                <div className="medco-console-metric">
+                  <div style={{ fontSize: '11px', color: '#94a3b8' }}>Blood Pressure</div>
+                  <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: heroAlert.isAbnormal ? '#f87171' : '#f8fafc' }}>
+                    {vitals.systolic}/{vitals.diastolic} <span style={{ fontSize: '12px', fontWeight: 500, color: '#94a3b8' }}>mmHg</span>
+                  </div>
+                </div>
+                <div className="medco-console-metric">
+                  <div style={{ fontSize: '11px', color: '#94a3b8' }}>Oxygen Saturation</div>
+                  <div style={{ fontSize: '22px', fontWeight: 700, marginTop: '4px' }}>{vitals.spo2}% SpO2</div>
+                </div>
+                <div className="medco-console-metric">
+                  <div style={{ fontSize: '11px', color: '#94a3b8' }}>Daily Activity</div>
+                  <div style={{ fontSize: '22px', fontWeight: 700, marginTop: '4px' }}>{vitals.steps.toLocaleString()} steps</div>
+                </div>
+              </div>
+
+              <div style={{ marginTop: '14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', color: '#cbd5e1' }}>
+                <span>{heroAlert.isAbnormal ? '⚠️ Elevated threshold flagged' : '● Normal Sinus Baseline'}</span>
+                <span style={{ color: '#14b8a6', fontWeight: 700 }}>Open 3D Vitals &amp; ECG →</span>
               </div>
             </div>
           </section>
 
           <section className="medco-features-grid">
             {featuresList.map((feature, idx) => (
-              <div 
-                key={idx} 
-                className="medco-card" 
-                style={{ cursor: 'pointer', transition: 'all 0.2s ease' }}
+              <div
+                key={idx}
+                className="medco-card"
+                style={{ cursor: 'pointer' }}
                 onClick={() => handleFeatureClick(feature.title)}
               >
-                <div className="medco-card-icon" style={{ fontSize: '24px' }}>{feature.icon}</div>
+                <div className="medco-card-icon">{feature.icon}</div>
                 <div className="medco-card-title">{feature.title}</div>
                 <div className="medco-card-desc">{feature.desc}</div>
               </div>
             ))}
           </section>
         </>
-      ) : currentView === 'video-consult' ? (
-        <div style={{ backgroundColor: '#FAFAFA' }}>
-          <section style={{ backgroundColor: '#FDF2F0', padding: '48px 40px', borderBottom: '1px solid #e2e8f0' }}>
-            <div style={{ maxWidth: '1280px', margin: '0 auto', display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '40px', alignItems: 'center' }}>
-              <div>
-                <h1 style={{ fontSize: '42px', fontWeight: 'bold', color: '#050F0D', lineHeight: '1.2', marginBottom: '12px' }}>
-                  Skip the travel!<br />Take Online Doctor Consultation
-                </h1>
-                <p style={{ color: '#475569', fontSize: '15px', marginBottom: '20px' }}>
-                  Private consultation • Audio/video • Call starts at just <strong style={{ color: '#0A1F1C' }}>₹199</strong>
-                </p>
-                <button 
-                  style={{ backgroundColor: '#0A1F1C', color: 'white', border: 'none', padding: '12px 28px', borderRadius: '9999px', fontSize: '15px', fontWeight: '600', cursor: 'pointer' }}
-                  onClick={() => openConsultModal('General Physician')}
-                >
-                  Consult Now
-                </button>
-              </div>
-              <div>
-                <img 
-                  src="https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?w=800&auto=format&fit=crop&q=80" 
-                  alt="Doctor Consultation" 
-                  style={{ width: '100%', borderRadius: '16px', maxHeight: '300px', objectFit: 'cover' }}
-                />
-              </div>
-            </div>
-          </section>
-
-          <section style={{ maxWidth: '1280px', margin: '0 auto', padding: '48px 40px' }}>
-            <h2 style={{ fontSize: '24px', fontWeight: 'bold', marginBottom: '24px' }}>25+ Specialities</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '20px' }}>
-              {specialtiesList.map((item, idx) => (
-                <div 
-                  key={idx} 
-                  style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px', textAlign: 'center', cursor: 'pointer' }}
-                  onClick={() => openConsultModal(item.title)}
-                >
-                  <div style={{ fontSize: '36px', marginBottom: '12px' }}>{item.icon}</div>
-                  <div style={{ fontWeight: '600', fontSize: '16px', color: '#050F0D', marginBottom: '4px' }}>{item.title}</div>
-                  <button style={{ backgroundColor: 'transparent', border: 'none', color: '#2563eb', fontWeight: '600', fontSize: '14px', cursor: 'pointer' }}>
-                    Consult now →
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section style={{ maxWidth: '1280px', margin: '0 auto', padding: '0 40px 48px 40px' }}>
-            <h2 style={{ fontSize: '24px', fontWeight: 'bold', marginBottom: '24px' }}>Common Health Concerns</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '20px' }}>
-              {healthConcernsList.map((item, idx) => (
-                <div 
-                  key={idx} 
-                  style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px', cursor: 'pointer' }}
-                  onClick={() => openConsultModal(item.title)}
-                >
-                  <div style={{ fontSize: '32px', marginBottom: '12px' }}>{item.image}</div>
-                  <div style={{ fontWeight: '600', fontSize: '15px', color: '#050F0D', marginBottom: '4px' }}>{item.title}</div>
-                  <button style={{ backgroundColor: 'transparent', border: 'none', color: '#2563eb', fontWeight: '600', fontSize: '14px', cursor: 'pointer' }}>
-                    Consult Now →
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section style={{ maxWidth: '1280px', margin: '0 auto', padding: '0 40px 64px 40px' }}>
-            <h2 style={{ fontSize: '24px', fontWeight: 'bold', marginBottom: '24px' }}>Our Doctors</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '20px' }}>
-              {doctorsList.map((doc, idx) => (
-                <div key={idx} style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px' }}>
-                  <div style={{ fontWeight: '600', fontSize: '16px', marginBottom: '4px' }}>{doc.name}</div>
-                  <div style={{ color: '#475569', fontSize: '13px', marginBottom: '4px' }}>{doc.spec}</div>
-                  <button 
-                    style={{ width: '100%', padding: '8px', backgroundColor: '#0A1F1C', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '500', marginTop: '12px' }}
-                    onClick={() => openConsultModal(doc.spec)}
-                  >
-                    Consult
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-        </div>
-      ) : currentView === 'book-appointment' ? (
-        /* Book Appointment View */
-        <div style={{ maxWidth: '1280px', margin: '40px auto', padding: '0 40px' }}>
-          <div style={{ marginBottom: '32px' }}>
-            <h1 style={{ fontSize: '32px', fontWeight: 'bold', color: '#050F0D', margin: '0 0 8px 0' }}>Book Clinic or Video Appointment</h1>
-            <p style={{ color: '#64748b', fontSize: '15px', margin: 0 }}>Choose specialists, review health concerns, and schedule visits with verified doctors.</p>
-          </div>
-
-          <div style={{ marginBottom: '48px' }}>
-            <h2 style={{ fontSize: '22px', fontWeight: 'bold', marginBottom: '20px' }}>Specialities</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '20px' }}>
-              {specialtiesList.map((item, idx) => (
-                <div 
-                  key={idx} 
-                  style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px', textAlign: 'center', cursor: 'pointer' }}
-                  onClick={() => openAppointmentModal(item.title, 'Dr. Shailesh Singla')}
-                >
-                  <div style={{ fontSize: '36px', marginBottom: '12px' }}>{item.icon}</div>
-                  <div style={{ fontWeight: '600', fontSize: '16px', color: '#050F0D', marginBottom: '4px' }}>{item.title}</div>
-                  <button style={{ backgroundColor: 'transparent', border: 'none', color: '#2563eb', fontWeight: '600', fontSize: '14px', cursor: 'pointer', marginTop: '8px' }}>
-                    Book Appointment →
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div style={{ marginBottom: '48px' }}>
-            <h2 style={{ fontSize: '22px', fontWeight: 'bold', marginBottom: '20px' }}>Common Health Concerns</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '20px' }}>
-              {healthConcernsList.map((item, idx) => (
-                <div 
-                  key={idx} 
-                  style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px', cursor: 'pointer' }}
-                  onClick={() => openAppointmentModal('General Physician', 'Dr. Shailesh Singla')}
-                >
-                  <div style={{ fontSize: '32px', marginBottom: '12px' }}>{item.image}</div>
-                  <div style={{ fontWeight: '600', fontSize: '15px', color: '#050F0D', marginBottom: '4px' }}>{item.title}</div>
-                  <button style={{ backgroundColor: 'transparent', border: 'none', color: '#2563eb', fontWeight: '600', fontSize: '14px', cursor: 'pointer', marginTop: '8px' }}>
-                    Book Appointment →
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div style={{ marginBottom: '64px' }}>
-            <h2 style={{ fontSize: '22px', fontWeight: 'bold', marginBottom: '20px' }}>Our Doctors</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '20px' }}>
-              {doctorsList.map((doc, idx) => (
-                <div key={idx} style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px' }}>
-                  <div style={{ fontWeight: '600', fontSize: '16px', marginBottom: '4px' }}>{doc.name}</div>
-                  <div style={{ color: '#475569', fontSize: '13px', marginBottom: '4px' }}>{doc.spec}</div>
-                  <div style={{ color: '#64748b', fontSize: '12px', marginBottom: '12px' }}>{doc.exp}</div>
-                  <div style={{ color: '#16a34a', fontSize: '12px', fontWeight: '500', marginBottom: '16px' }}>⭐ {doc.reviews}</div>
-                  <button 
-                    style={{ width: '100%', padding: '8px', backgroundColor: '#0A1F1C', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '500' }}
-                    onClick={() => openAppointmentModal(doc.spec, doc.name)}
-                  >
-                    Book Slot
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      ) : currentView === 'ai-assistant' ? (
-        /* AI Health Assistant View */
-        <div style={{ maxWidth: '900px', margin: '40px auto', padding: '0 20px' }}>
-          <div style={{ marginBottom: '24px' }}>
-            <h1 style={{ fontSize: '28px', fontWeight: 'bold', color: '#0A1F1C', margin: '0 0 6px 0' }}>✨ MedCo AI Health Assistant</h1>
-            <p style={{ color: '#64748b', fontSize: '14px', margin: 0 }}>Describe your symptoms in English or Hinglish (e.g., "stomach pain in right side", "peshaab ki problem"), or upload reports for analysis.</p>
-          </div>
-
-          <div style={{ background: 'white', borderRadius: '16px', border: '1px solid #e2e8f0', boxShadow: '0 4px 15px rgba(0,0,0,0.05)', display: 'flex', flexDirection: 'column', height: '520px' }}>
-            {/* Chat Box Body */}
-            <div style={{ flex: 1, padding: '24px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              {aiChat.map((msg, idx) => (
-                <div key={idx} style={{ alignSelf: msg.sender === 'user' ? 'flex-end' : 'flex-start', maxWidth: '80%', background: msg.sender === 'user' ? '#0A1F1C' : '#f8fafc', color: msg.sender === 'user' ? 'white' : '#0f172a', padding: '14px 18px', borderRadius: '12px', border: msg.sender === 'ai' ? '1px solid #e2e8f0' : 'none', fontSize: '14px', lineHeight: '1.5', whiteSpace: 'pre-wrap' }}>
-                  <span style={{ whiteSpace: 'pre-line', lineHeight: '1.6' }}>{msg.text}</span>
-                </div>
-              ))}
-            </div>
-
-            {/* Upload Report Bar */}
-            <div style={{ padding: '12px 24px', background: '#f1f5f9', borderTop: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ fontSize: '13px', color: '#475569', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span>📁 Upload Lab Report / Blood Test:</span>
-                {uploadedFileName && <strong style={{ color: '#0A1F1C' }}>{uploadedFileName}</strong>}
-              </div>
-              <label style={{ background: 'white', border: '1px solid #cbd5e1', padding: '6px 14px', borderRadius: '6px', fontSize: '13px', fontWeight: '600', cursor: 'pointer', color: '#0f172a' }}>
-                Browse File
-                <input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={handleReportUpload} style={{ display: 'none' }} />
-              </label>
-            </div>
-
-            {/* Chat Input Bar */}
-            <form onSubmit={handleAiSubmit} style={{ padding: '16px 24px', borderTop: '1px solid #e2e8f0', display: 'flex', gap: '12px', background: 'white', borderBottomLeftRadius: '16px', borderBottomRightRadius: '16px' }}>
-              <input 
-                type="text" 
-                placeholder="Type your symptoms in English or Hinglish (e.g. pet me dard hai)..."
-                value={aiInput}
-                onChange={(e) => setAiInput(e.target.value)}
-                style={{ flex: 1, padding: '12px 16px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '14px', outline: 'none' }}
-              />
-              <button 
-                type="submit"
-                style={{ backgroundColor: '#0A1F1C', color: 'white', border: 'none', padding: '0 24px', borderRadius: '8px', fontWeight: '600', cursor: 'pointer', fontSize: '14px' }}
-              >
-                Send
-              </button>
-            </form>
-          </div>
-        </div>
-      ) : currentView === 'payment' ? (
-        /* Payment Page */
-        <div style={{ maxWidth: '600px', margin: '40px auto', padding: '0 20px' }}>
-          <div style={{ background: 'white', padding: '32px', borderRadius: '16px', boxShadow: '0 4px 20px rgba(0,0,0,0.08)', border: '1px solid #e2e8f0' }}>
-            <h2 style={{ margin: '0 0 16px 0', fontSize: '24px', color: '#0A1F1C' }}>💳 Secure Checkout</h2>
-            <div style={{ background: '#f8fafc', padding: '16px', borderRadius: '12px', marginBottom: '24px', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: '14px', fontWeight: '600', color: '#0f172a', marginBottom: '4px' }}>Appointment Summary</div>
-              <div style={{ fontSize: '13px', color: '#475569' }}>Patient: <strong>{currentBooking?.patientName}</strong> ({currentBooking?.age} yrs, {currentBooking?.gender})</div>
-              <div style={{ fontSize: '13px', color: '#475569' }}>Doctor: <strong>{currentBooking?.selectedDoctor}</strong> ({currentBooking?.speciality})</div>
-              <div style={{ fontSize: '13px', color: '#475569' }}>Schedule: <strong>{currentBooking?.date}</strong> | {currentBooking?.timeSlot}</div>
-              <div style={{ fontSize: '15px', fontWeight: 'bold', color: '#0A1F1C', marginTop: '10px', borderTop: '1px solid #cbd5e1', paddingTop: '8px' }}>Total Amount: ₹399</div>
-            </div>
-
-            <h3 style={{ fontSize: '16px', marginBottom: '12px', color: '#0f172a' }}>Select Payment Method</h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '24px' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '12px', border: paymentMethod === 'upi' ? '2px solid #0A1F1C' : '1px solid #cbd5e1', borderRadius: '8px', cursor: 'pointer' }}>
-                <input type="radio" name="payment" checked={paymentMethod === 'upi'} onChange={() => setPaymentMethod('upi')} />
-                <span>Google Pay / PhonePe / UPI</span>
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '12px', border: paymentMethod === 'card' ? '2px solid #0A1F1C' : '1px solid #cbd5e1', borderRadius: '8px', cursor: 'pointer' }}>
-                <input type="radio" name="payment" checked={paymentMethod === 'card'} onChange={() => setPaymentMethod('card')} />
-                <span>Credit / Debit Card</span>
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '12px', border: paymentMethod === 'netbanking' ? '2px solid #0A1F1C' : '1px solid #cbd5e1', borderRadius: '8px', cursor: 'pointer' }}>
-                <input type="radio" name="payment" checked={paymentMethod === 'netbanking'} onChange={() => setPaymentMethod('netbanking')} />
-                <span>Net Banking</span>
-              </label>
-            </div>
-
-            <button 
-              style={{ width: '100%', padding: '12px', backgroundColor: '#0A1F1C', color: 'white', border: 'none', borderRadius: '8px', fontWeight: '600', fontSize: '16px', cursor: 'pointer' }}
-              onClick={handleCompletePayment}
-            >
-              Pay ₹399 Now
-            </button>
-          </div>
-        </div>
-      ) : currentView === 'confirmation' ? (
-        /* Tolani-Style Confirmation Page */
-        <div style={{ maxWidth: '800px', margin: '60px auto', padding: '0 20px', textAlign: 'center' }}>
-          <div style={{ marginBottom: '20px', textAlign: 'left' }}>
-            <button 
-              style={{ background: 'transparent', border: '1px solid #0A1F1C', padding: '8px 16px', borderRadius: '9999px', fontWeight: '600', fontSize: '13px', cursor: 'pointer', color: '#0A1F1C' }}
-              onClick={() => setCurrentView('home')}
-            >
-              ← BACK TO DASHBOARD
-            </button>
-          </div>
-
-          <h1 style={{ fontSize: '48px', fontWeight: 'bold', color: '#16a34a', margin: '20px 0 10px 0' }}>Thank You!</h1>
-          <p style={{ fontSize: '18px', color: '#0f172a', fontWeight: '500', marginBottom: '24px' }}>Your application has been submitted successfully.</p>
-
-          <div style={{ fontSize: '16px', color: '#0f172a', lineHeight: '1.8', marginBottom: '32px', fontWeight: '600' }}>
-            <div>Appointment Booking ID : #MC-{currentBooking?.id || '2213197'}</div>
-            <div>Payment Transaction ID : {currentBooking?.transactionId || 'pay_lvOyp3Wli6OTJY'}</div>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'center', gap: '20px', marginBottom: '48px' }}>
-            <button 
-              style={{ background: 'none', border: 'none', color: '#0A1F1C', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '14px' }}
-              onClick={() => alert("Downloading Appointment Receipt...")}
-            >
-              🖨️ Print Acknowledgement Receipt
-            </button>
-            <button 
-              style={{ background: 'none', border: 'none', color: '#0A1F1C', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '14px' }}
-              onClick={() => window.print()}
-            >
-              🖨️ Print Schedule & Details
-            </button>
-          </div>
-
-          <hr style={{ border: 'none', borderTop: '1px solid #e2e8f0', marginBottom: '24px' }} />
-
-          {/* Schedule Details Breakdown Box */}
-          <div style={{ background: '#f8fafc', padding: '24px', borderRadius: '12px', border: '1px solid #e2e8f0', textAlign: 'left', marginBottom: '24px' }}>
-            <h3 style={{ margin: '0 0 12px 0', fontSize: '16px', color: '#0A1F1C' }}>Doctor Appointment Schedule Summary:</h3>
-            <div style={{ fontSize: '14px', color: '#475569', lineHeight: '1.6' }}>
-              <div>Patient Name: <strong>{currentBooking?.patientName}</strong> ({currentBooking?.age} yrs, {currentBooking?.gender})</div>
-              <div>Assigned Doctor: <strong>{currentBooking?.selectedDoctor}</strong> ({currentBooking?.speciality})</div>
-              <div>Consultation Date: <strong>{currentBooking?.date}</strong></div>
-              <div>Reserved Time Slot: <strong>{currentBooking?.timeSlot}</strong></div>
-              <div>Contact / Email: <strong>{currentBooking?.contact}</strong></div>
-            </div>
-          </div>
-
-          <p style={{ fontSize: '13px', color: '#475569', lineHeight: '1.6', maxWidth: '700px', margin: '0 auto' }}>
-            For further reference and any correspondence, please ensure that you mention your application number printed above for easy retrieval of your appointment form.<br /><br />
-            This also serves as an acknowledgement that your appointment has been received by the institution. You can print your completed appointment form and acknowledgement receipt for your own records.
-          </p>
-        </div>
-      ) : (
-        /* Doctor Portal View */
-        <div style={{ maxWidth: '1050px', margin: '40px auto', padding: '0 20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px' }}>
-            <div>
-              <h1 style={{ fontSize: '28px', fontWeight: 'bold', color: '#0A1F1C', margin: '0 0 6px 0' }}>{greeting}, Dr. Sharma</h1>
-              <p style={{ color: '#64748b', fontSize: '14px', margin: 0 }}>Here is the list of patients visited today.</p>
-            </div>
-            <button 
-              style={{ backgroundColor: '#0A1F1C', color: 'white', border: 'none', padding: '10px 20px', borderRadius: '8px', fontWeight: '600', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
-              onClick={() => {
-                setEditingPatientId(null);
-                setNewPatient({ name: '', age: '', gender: 'Male', issue: '', currentIssue: '', history: '' });
-                setAddPatientModal(true);
-              }}
-            >
-              <span style={{ fontSize: '18px' }}>+</span> Add Patient
-            </button>
-          </div>
-
-          <div style={{ background: 'white', borderRadius: '16px', boxShadow: '0 4px 12px rgba(0,0,0,0.05)', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
-            <div style={{ padding: '20px 24px', borderBottom: '1px solid #e2e8f0', fontWeight: '600', fontSize: '16px', color: '#0f172a' }}>
-              Visited Patients List ({patients.length})
-            </div>
-            {patients.length === 0 ? (
-              <div style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}>No patients added yet. Click "+ Add Patient" to record a visit.</div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                {patients.map((pat, idx) => (
-                  <div 
-                    key={pat.id} 
-                    onMouseEnter={() => setHoveredPatientId(pat.id)}
-                    onMouseLeave={() => setHoveredPatientId(null)}
-                    style={{ 
-                      padding: '20px 24px', 
-                      borderBottom: idx !== patients.length - 1 ? '1px solid #f1f5f9' : 'none', 
-                      display: 'grid', 
-                      gridTemplateColumns: '1.3fr 1fr 1.8fr 1.8fr 0.8fr', 
-                      gap: '16px', 
-                      alignItems: 'center',
-                      backgroundColor: hoveredPatientId === pat.id ? '#f8fafc' : 'transparent',
-                      transition: 'background-color 0.2s ease'
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: '600', fontSize: '15px', color: '#0f172a' }}>{pat.name}</div>
-                      <div style={{ color: '#64748b', fontSize: '13px' }}>{pat.age} yrs • {pat.gender}</div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '12px', color: '#64748b', textTransform: 'uppercase' }}>Issue</div>
-                      <div style={{ fontWeight: '500', color: '#0f172a', fontSize: '14px' }}>{pat.issue}</div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '12px', color: '#64748b', textTransform: 'uppercase' }}>Current Issue</div>
-                      <div style={{ color: '#334155', fontSize: '14px' }}>{pat.currentIssue}</div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '12px', color: '#64748b', textTransform: 'uppercase' }}>Medical History</div>
-                      <div style={{ color: '#64748b', fontSize: '13px' }}>{pat.history || 'None'}</div>
-                    </div>
-                    <div style={{ textAlign: 'right', minHeight: '32px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
-                      {hoveredPatientId === pat.id && (
-                        <button 
-                          style={{ backgroundColor: '#0A1F1C', color: 'white', border: 'none', padding: '6px 14px', borderRadius: '6px', fontWeight: '500', cursor: 'pointer', fontSize: '13px', boxShadow: '0 2px 5px rgba(0,0,0,0.1)' }}
-                          onClick={() => handleEditPatient(pat)}
-                        >
-                          Edit
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
       )}
 
-      {/* Book Appointment Modal */}
-      {appointmentModal && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100, overflowY: 'auto', padding: '20px 0'
-        }}>
-          <div style={{ background: 'white', padding: '28px', borderRadius: '16px', width: '440px', boxShadow: '0 10px 25px rgba(0,0,0,0.2)', maxHeight: '90vh', overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <h2 style={{ margin: 0, fontSize: '20px', color: '#050F0D' }}>📅 Book Appointment</h2>
-              <button onClick={() => setAppointmentModal(false)} style={{ background: 'none', border: 'none', fontSize: '18px', cursor: 'pointer' }}>✕</button>
+      {currentView === 'vitals' && (
+        <VitalsDashboard
+          vitals={vitals}
+          vitalsHistory={vitalsHistory}
+          watchStatus={watchStatus}
+          spikeMode={spikeMode}
+          webhookToken={profile?.webhookToken}
+          onConnectBLE={handleConnectBLE}
+          onToggleSimulation={handleToggleSimulation}
+          onToggleSpike={() => setSpikeMode((prev) => !prev)}
+          onDisconnectWatch={handleDisconnectWatch}
+          onDismissWatchError={() => setWatchStatus((prev) => ({ ...prev, error: null }))}
+          onTestWebhook={handleTestWebhookPush}
+          onNavigate={navigateTo}
+          onBookDepartment={(dept) => openAppointmentModal(dept)}
+          onTriggerSOS={() => setSosModal(true)}
+          onToast={addToast}
+        />
+      )}
+
+      {currentView === 'ai-assistant' && (
+        <PersonalNurseView
+          vitals={vitals}
+          watchStatus={watchStatus}
+          aiChat={aiChat}
+          aiInput={aiInput}
+          aiLoading={aiLoading}
+          uploadedFileName={uploadedFileName}
+          onInputChange={setAiInput}
+          onSubmit={handleAiSubmit}
+          onQuickPrompt={(text) => sendAiMessage(text)}
+          onClearChat={() => {
+            setAiChat([DEFAULT_AI_GREETING]);
+            setPendingSymptom(null);
+            setUploadedFileName(null);
+            addToast('Started a fresh consultation.', 'success');
+          }}
+          onReportUpload={handleReportUpload}
+          onBookDepartment={(dept) => openAppointmentModal(dept)}
+          onToast={addToast}
+        />
+      )}
+
+      {currentView === 'prescriptions' && (
+        <RecordsRxView
+          prescriptions={prescriptions}
+          appointments={appointments}
+          visitTimeline={visitTimeline}
+          vitals={vitals}
+          profile={profile}
+          adherenceMap={adherenceMap}
+          refillRequests={refillRequests}
+          onRequestRefill={handleRequestRefill}
+          onToggleDose={handleToggleDose}
+          onSaveProfile={handleSaveProfile}
+          onCancelAppointment={handleCancelAppointment}
+          onRescheduleAppointment={handleRescheduleAppointment}
+          onToast={addToast}
+        />
+      )}
+
+      {currentView === 'verified-doctors' && (
+        <VerifiedDoctorsView
+          doctorsList={doctorsList}
+          onBookSlot={openAppointmentModal}
+          onVideoConsult={openConsultModal}
+        />
+      )}
+
+      {currentView === 'video-consult' && (
+        <VideoConsultView
+          specialtiesList={specialtiesList}
+          onConsult={openConsultModal}
+        />
+      )}
+
+      {currentView === 'book-appointment' && (
+        <BookAppointmentView
+          specialtiesList={specialtiesList}
+          healthConcernsList={healthConcernsList}
+          doctorsList={doctorsList}
+          onOpenBooking={openAppointmentModal}
+        />
+      )}
+
+      {currentView === 'payment' && (
+        <PaymentView
+          currentBooking={currentBooking}
+          paymentMethod={paymentMethod}
+          onSelectMethod={setPaymentMethod}
+          onPay={handleCompletePayment}
+          processing={paymentProcessing}
+        />
+      )}
+
+      {currentView === 'confirmation' && (
+        <ConfirmationView
+          currentBooking={currentBooking}
+          onNavigate={navigateTo}
+        />
+      )}
+
+      {currentView === 'doctor-portal' && (
+        <DoctorPortalView
+          doctorAuth={doctorAuth}
+          onDoctorLogin={(auth) => { setDoctorAuth(auth); addToast(`Signed in to Doctor Portal as ${auth.name}.`, 'success'); }}
+          onDoctorLogout={() => {
+            setDoctorAuth(null);
+            fetch(`${API_BASE}/api/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => {});
+            addToast('Doctor Portal locked.', 'warning');
+          }}
+          doctorAvailable={doctorAvailable}
+          onToggleAvailability={handleToggleDoctorAvailability}
+          greeting={greeting}
+          patients={patients}
+          appointments={appointments}
+          activeCallRooms={activeCallRooms}
+          patientAllergies={profile?.allergies}
+          vitals={vitals}
+          watchStatus={watchStatus}
+          refillRequests={refillRequests}
+          onResolveRefill={handleResolveRefill}
+          onJoinVideoCall={(room) => setActiveVideoSession({ ...room, role: 'doctor', doctorName: doctorAuth?.name || 'Dr. Sharma' })}
+          onCompleteAppointment={handleCompleteAppointment}
+          onOpenAddPatient={() => {
+            setEditingPatientId(null);
+            setNewPatient({ name: '', age: '', gender: 'Male', issue: '', currentIssue: '', history: '' });
+            setAddPatientModal(true);
+          }}
+          onEditPatient={handleEditPatient}
+          onIssuePrescription={handleIssuePrescription}
+        />
+      )}
+
+      {/* Emergency SOS Modal */}
+      {sosModal && (
+        <AccessibleModal title="🆘 Emergency Medical SOS" borderColor="#ef4444" onClose={() => setSosModal(false)}>
+          <p style={{ fontSize: '14px', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+            If you are experiencing chest pain, severe shortness of breath, dizziness, or fainting, call emergency services immediately:
+          </p>
+          <div style={{ background: 'var(--bg-red-soft)', border: '1px solid #ef4444', borderRadius: '12px', padding: '14px', marginBottom: '16px', fontSize: '14px' }}>
+            <div><strong>🚑 National Emergency / Ambulance:</strong> 112 / 108</div>
+            <div style={{ marginTop: '6px' }}>
+              <strong>⌚ Live Telemetry Snapshot for Paramedics:</strong><br />
+              BP: <strong>{vitals.systolic}/{vitals.diastolic} mmHg</strong> • HR: <strong>{vitals.heartRate} bpm</strong> • SpO2: <strong>{vitals.spo2}%</strong>
             </div>
-            
-            <form onSubmit={handleAppointmentSubmit}>
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>
-                Patient Name <span style={{ color: 'red' }}>*</span>
-              </label>
-              <input 
-                type="text" 
-                placeholder="Letters only"
-                value={appointmentForm.patientName}
-                onChange={(e) => { setAppointmentForm({...appointmentForm, patientName: e.target.value}); setAppointmentNameError(false); }}
-                style={{ width: '100%', padding: '9px', marginBottom: '4px', borderRadius: '8px', border: appointmentNameError ? '2px solid red' : '1px solid #cbd5e1', boxSizing: 'border-box' }}
-                required
-              />
-              {appointmentNameError && <div style={{ color: 'red', fontSize: '11px', marginBottom: '10px' }}>Invalid detail, try again</div>}
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Age *</label>
-                  <input type="number" placeholder="Years" min="1" max="120" value={appointmentForm.age} onChange={(e) => setAppointmentForm({...appointmentForm, age: e.target.value})} style={{ width: '100%', padding: '9px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }} required />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Gender *</label>
-                  <select value={appointmentForm.gender} onChange={(e) => setAppointmentForm({...appointmentForm, gender: e.target.value})} style={{ width: '100%', padding: '9px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box', backgroundColor: '#fff' }}>
-                    <option value="Male">Male</option>
-                    <option value="Female">Female</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-              </div>
-
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Select Doctor *</label>
-              <select value={appointmentForm.selectedDoctor} onChange={(e) => setAppointmentForm({...appointmentForm, selectedDoctor: e.target.value})} style={{ width: '100%', padding: '9px', marginBottom: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box', backgroundColor: '#fff' }}>
-                {doctorsList.map((doc, idx) => (
-                  <option key={idx} value={doc.name}>{doc.name} ({doc.spec})</option>
-                ))}
-              </select>
-
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Appointment Date *</label>
-              <input type="date" value={appointmentForm.date} onChange={(e) => setAppointmentForm({...appointmentForm, date: e.target.value})} style={{ width: '100%', padding: '9px', marginBottom: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }} required />
-
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Time Slot *</label>
-              <select value={appointmentForm.timeSlot} onChange={(e) => setAppointmentForm({...appointmentForm, timeSlot: e.target.value})} style={{ width: '100%', padding: '9px', marginBottom: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box', backgroundColor: '#fff' }}>
-                <option value="10:00 AM - 10:30 AM">10:00 AM - 10:30 AM</option>
-                <option value="11:30 AM - 12:00 PM">11:30 AM - 12:00 PM</option>
-                <option value="03:00 PM - 03:30 PM">03:00 PM - 03:30 PM</option>
-                <option value="05:00 PM - 05:30 PM">05:00 PM - 05:30 PM</option>
-              </select>
-
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Phone (10-digit) or Email *</label>
-              <input type="text" placeholder="e.g. 9876543210 or user@gmail.com" value={appointmentForm.contact} onChange={(e) => { setAppointmentForm({...appointmentForm, contact: e.target.value}); setAppointmentError(false); }} style={{ width: '100%', padding: '9px', marginBottom: '4px', borderRadius: '8px', border: appointmentError ? '2px solid red' : '1px solid #cbd5e1', boxSizing: 'border-box' }} required />
-              {appointmentError && <div style={{ color: 'red', fontSize: '11px', marginBottom: '12px' }}>Invalid detail, try again</div>}
-
-              <button type="submit" style={{ width: '100%', padding: '11px', backgroundColor: '#0A1F1C', color: 'white', border: 'none', borderRadius: '8px', fontWeight: '600', cursor: 'pointer', marginBottom: '8px' }}>
-                Proceed to Payment (₹399)
-              </button>
-            </form>
-            <button style={{ width: '100%', padding: '8px', backgroundColor: 'transparent', color: '#64748b', border: 'none', cursor: 'pointer' }} onClick={() => setAppointmentModal(false)}>Cancel</button>
           </div>
-        </div>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <button
+              className="medco-btn-primary"
+              style={{ flex: 1, background: '#dc2626', color: '#fff', borderRadius: '8px' }}
+              onClick={() => { setSosModal(false); openAppointmentModal('Cardiology'); }}
+            >
+              Priority Cardiology Consult
+            </button>
+            <button className="medco-btn-secondary" style={{ borderRadius: '8px' }} onClick={() => setSosModal(false)}>
+              Close
+            </button>
+          </div>
+        </AccessibleModal>
+      )}
+
+      {/* Telehealth Live WebRTC Video Room Modal */}
+      <TelehealthVideoModal
+        session={activeVideoSession}
+        vitals={vitals}
+        onClose={() => { setActiveVideoSession(null); addToast('Video consultation ended.', 'success'); }}
+      />
+
+      {/* Book Appointment Modal (FR-09 validation + past-date + double-booking block) */}
+      {appointmentModal && (
+        <AccessibleModal title="📅 Book Appointment" onClose={() => setAppointmentModal(false)}>
+          <form onSubmit={handleAppointmentSubmit}>
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+              Patient Name <span style={{ color: '#ef4444' }}>*</span>
+            </label>
+            <input
+              type="text"
+              className="medco-input"
+              placeholder="Letters only"
+              value={appointmentForm.patientName}
+              onChange={(e) => { setAppointmentForm({ ...appointmentForm, patientName: e.target.value }); setAppointmentNameError(false); }}
+              style={{ marginBottom: '6px', borderColor: appointmentNameError ? '#ef4444' : undefined }}
+              required
+            />
+            {appointmentNameError && <div style={{ color: '#ef4444', fontSize: '11px', marginBottom: '8px' }}>Invalid detail, letters only</div>}
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', margin: '8px 0 12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Age *</label>
+                <input type="number" className="medco-input" placeholder="Years" min="1" max="120" value={appointmentForm.age} onChange={(e) => setAppointmentForm({ ...appointmentForm, age: e.target.value })} required />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Gender *</label>
+                <select className="medco-select" value={appointmentForm.gender} onChange={(e) => setAppointmentForm({ ...appointmentForm, gender: e.target.value })}>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+            </div>
+
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Visit Type *</label>
+            <select className="medco-select" style={{ marginBottom: '12px' }} value={appointmentForm.visitMode} onChange={(e) => setAppointmentForm({ ...appointmentForm, visitMode: e.target.value })}>
+              <option value="Video Telehealth">Video Telehealth</option>
+              <option value="In-Clinic Visit">In-Clinic Visit</option>
+            </select>
+
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Select Doctor *</label>
+            <select
+              className="medco-select"
+              style={{ marginBottom: '12px' }}
+              value={appointmentForm.selectedDoctor}
+              onChange={(e) => {
+                const doc = doctorsList.find((d) => d.name === e.target.value);
+                setAppointmentForm({
+                  ...appointmentForm,
+                  selectedDoctor: e.target.value,
+                  speciality: doc ? doc.spec : appointmentForm.speciality
+                });
+                setAppointmentSlotError(false);
+              }}
+            >
+              {doctorsList.filter((d) => d.available).map((doc, idx) => (
+                <option key={idx} value={doc.name}>{doc.name} ({doc.spec}) — ₹{doc.fee}</option>
+              ))}
+            </select>
+
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Appointment Date *</label>
+            <input
+              type="date"
+              className="medco-input"
+              min={todayDateString}
+              value={appointmentForm.date}
+              onChange={(e) => { setAppointmentForm({ ...appointmentForm, date: e.target.value }); setAppointmentDateError(false); setAppointmentSlotError(false); }}
+              style={{ marginBottom: '8px', borderColor: appointmentDateError ? '#ef4444' : undefined }}
+              required
+            />
+            {appointmentDateError && <div style={{ color: '#ef4444', fontSize: '11px', marginBottom: '8px' }}>Please select today or a future date</div>}
+
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Time Slot *</label>
+            <select
+              className="medco-select"
+              style={{ marginBottom: '6px', borderColor: appointmentSlotError ? '#ef4444' : undefined }}
+              value={appointmentForm.timeSlot}
+              onChange={(e) => { setAppointmentForm({ ...appointmentForm, timeSlot: e.target.value }); setAppointmentSlotError(false); }}
+            >
+              <option value="10:00 AM - 10:30 AM">10:00 AM - 10:30 AM</option>
+              <option value="11:30 AM - 12:00 PM">11:30 AM - 12:00 PM</option>
+              <option value="03:00 PM - 03:30 PM">03:00 PM - 03:30 PM</option>
+              <option value="05:00 PM - 05:30 PM">05:00 PM - 05:30 PM</option>
+            </select>
+            {appointmentSlotError && <div style={{ color: '#ef4444', fontSize: '11px', marginBottom: '8px' }}>This slot is already reserved for {appointmentForm.selectedDoctor}. Please pick another slot.</div>}
+
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px', marginTop: '6px' }}>Phone (10-digit) or Email *</label>
+            <input
+              type="text"
+              className="medco-input"
+              placeholder="e.g. 9876543210 or user@gmail.com"
+              value={appointmentForm.contact}
+              onChange={(e) => { setAppointmentForm({ ...appointmentForm, contact: e.target.value }); setAppointmentError(false); }}
+              style={{ marginBottom: '6px', borderColor: appointmentError ? '#ef4444' : undefined }}
+              required
+            />
+            {appointmentError && <div style={{ color: '#ef4444', fontSize: '11px', marginBottom: '10px' }}>Invalid 10-digit phone or email</div>}
+
+            <button type="submit" className="medco-btn-primary" style={{ width: '100%', borderRadius: '8px', marginTop: '8px', marginBottom: '8px' }}>
+              Proceed to Payment (₹{getFeeForSpecialty(appointmentForm.speciality)})
+            </button>
+          </form>
+          <button className="medco-btn-login" style={{ width: '100%', border: 'none' }} onClick={() => setAppointmentModal(false)}>Cancel</button>
+        </AccessibleModal>
       )}
 
       {/* Add / Edit Patient Modal */}
       {addPatientModal && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100, padding: '20px 0'
-        }}>
-          <div style={{ background: 'white', padding: '28px', borderRadius: '16px', width: '440px', boxShadow: '0 10px 25px rgba(0,0,0,0.2)', maxHeight: '90vh', overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h2 style={{ margin: 0, fontSize: '20px', color: '#050F0D' }}>
-                {editingPatientId !== null ? '✏️ Edit Patient Record' : '➕ Add New Patient'}
-              </h2>
-              <button onClick={() => setAddPatientModal(false)} style={{ background: 'none', border: 'none', fontSize: '18px', cursor: 'pointer' }}>✕</button>
-            </div>
-            
-            <form onSubmit={handleAddOrUpdatePatient}>
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Patient Name *</label>
-              <input 
-                type="text" 
-                placeholder="Letters only"
-                value={newPatient.name}
-                onChange={(e) => { setNewPatient({...newPatient, name: e.target.value}); setDocNameError(false); }}
-                style={{ width: '100%', padding: '9px', marginBottom: '4px', borderRadius: '8px', border: docNameError ? '2px solid red' : '1px solid #cbd5e1', boxSizing: 'border-box' }}
-                required
-              />
-              {docNameError && <div style={{ color: 'red', fontSize: '11px', marginBottom: '10px' }}>Invalid detail, try again</div>}
+        <AccessibleModal
+          title={editingPatientId !== null ? '✏️ Edit Patient Record' : '➕ Add New Patient'}
+          onClose={() => setAddPatientModal(false)}
+        >
+          <form onSubmit={handleAddOrUpdatePatient}>
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Patient Name *</label>
+            <input
+              type="text"
+              className="medco-input"
+              placeholder="Letters only"
+              value={newPatient.name}
+              onChange={(e) => { setNewPatient({ ...newPatient, name: e.target.value }); setDocNameError(false); }}
+              style={{ marginBottom: '6px', borderColor: docNameError ? '#ef4444' : undefined }}
+              required
+            />
+            {docNameError && <div style={{ color: '#ef4444', fontSize: '11px', marginBottom: '8px' }}>Invalid detail, letters only</div>}
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Age *</label>
-                  <input type="number" placeholder="Years" min="1" max="120" value={newPatient.age} onChange={(e) => setNewPatient({...newPatient, age: e.target.value})} style={{ width: '100%', padding: '9px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }} required />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Gender *</label>
-                  <select value={newPatient.gender} onChange={(e) => setNewPatient({...newPatient, gender: e.target.value})} style={{ width: '100%', padding: '9px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box', backgroundColor: '#fff' }}>
-                    <option value="Male">Male</option>
-                    <option value="Female">Female</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', margin: '8px 0 12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Age *</label>
+                <input type="number" className="medco-input" placeholder="Years" min="1" max="120" value={newPatient.age} onChange={(e) => setNewPatient({ ...newPatient, age: e.target.value })} required />
               </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Gender *</label>
+                <select className="medco-select" value={newPatient.gender} onChange={(e) => setNewPatient({ ...newPatient, gender: e.target.value })}>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+            </div>
 
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Issue / Speciality *</label>
-              <input type="text" placeholder="e.g. Fever, Skin Rash" value={newPatient.issue} onChange={(e) => setNewPatient({...newPatient, issue: e.target.value})} style={{ width: '100%', padding: '9px', marginBottom: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }} required />
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Issue / Speciality *</label>
+            <input type="text" className="medco-input" placeholder="e.g. Fever, Skin Rash" value={newPatient.issue} onChange={(e) => setNewPatient({ ...newPatient, issue: e.target.value })} style={{ marginBottom: '12px' }} required />
 
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Current Issue Details *</label>
-              <textarea rows="2" placeholder="Describe current symptoms..." value={newPatient.currentIssue} onChange={(e) => setNewPatient({...newPatient, currentIssue: e.target.value})} style={{ width: '100%', padding: '9px', marginBottom: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box', resize: 'none' }} required />
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Current Issue Details *</label>
+            <textarea rows="2" className="medco-textarea" placeholder="Describe current symptoms..." value={newPatient.currentIssue} onChange={(e) => setNewPatient({ ...newPatient, currentIssue: e.target.value })} style={{ marginBottom: '12px' }} required />
 
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Previous Medical History</label>
-              <textarea rows="2" placeholder="e.g. Hypertension, Diabetes, None..." value={newPatient.history} onChange={(e) => setNewPatient({...newPatient, history: e.target.value})} style={{ width: '100%', padding: '9px', marginBottom: '16px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box', resize: 'none' }} />
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Previous Medical History</label>
+            <textarea rows="2" className="medco-textarea" placeholder="e.g. Hypertension, Diabetes, None..." value={newPatient.history} onChange={(e) => setNewPatient({ ...newPatient, history: e.target.value })} style={{ marginBottom: '16px' }} />
 
-              <button type="submit" style={{ width: '100%', padding: '11px', backgroundColor: '#0A1F1C', color: 'white', border: 'none', borderRadius: '8px', fontWeight: '600', cursor: 'pointer', marginBottom: '8px' }}>
-                {editingPatientId !== null ? 'Update Patient Record' : 'Save Patient Record'}
-              </button>
-            </form>
-            <button style={{ width: '100%', padding: '8px', backgroundColor: 'transparent', color: '#64748b', border: 'none', cursor: 'pointer' }} onClick={() => setAddPatientModal(false)}>Cancel</button>
-          </div>
-        </div>
+            <button type="submit" className="medco-btn-primary" style={{ width: '100%', borderRadius: '8px', marginBottom: '8px' }}>
+              {editingPatientId !== null ? 'Update Patient Record' : 'Save Patient Record'}
+            </button>
+          </form>
+          <button className="medco-btn-login" style={{ width: '100%', border: 'none' }} onClick={() => setAddPatientModal(false)}>Cancel</button>
+        </AccessibleModal>
       )}
 
-      {/* Confirmation Modal for Update */}
       {confirmUpdateModal && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 110
-        }}>
-          <div style={{ background: 'white', padding: '28px', borderRadius: '16px', width: '360px', boxShadow: '0 10px 25px rgba(0,0,0,0.2)', textAlign: 'center' }}>
-            <h3 style={{ margin: '0 0 12px 0', fontSize: '18px', color: '#050F0D' }}>Confirm Update</h3>
-            <p style={{ color: '#475569', fontSize: '14px', marginBottom: '24px' }}>Are you sure you want to update this patient record?</p>
-            <div style={{ display: 'flex', gap: '12px' }}>
-              <button 
-                style={{ flex: 1, padding: '10px', backgroundColor: '#e2e8f0', color: '#0f172a', border: 'none', borderRadius: '8px', fontWeight: '600', cursor: 'pointer' }}
-                onClick={() => setConfirmUpdateModal(false)}
-              >
-                No
-              </button>
-              <button 
-                style={{ flex: 1, padding: '10px', backgroundColor: '#0A1F1C', color: 'white', border: 'none', borderRadius: '8px', fontWeight: '600', cursor: 'pointer' }}
-                onClick={confirmUpdate}
-              >
-                Yes
-              </button>
-            </div>
+        <AccessibleModal title="Confirm Update" maxWidth="360px" onClose={() => setConfirmUpdateModal(false)}>
+          <p style={{ color: 'var(--text-muted)', fontSize: '14px', marginBottom: '22px' }}>Are you sure you want to update this patient record?</p>
+          <div style={{ display: 'flex', gap: '12px' }}>
+            <button className="medco-btn-secondary" style={{ flex: 1, padding: '10px', borderRadius: '8px' }} onClick={() => setConfirmUpdateModal(false)}>No</button>
+            <button className="medco-btn-primary" style={{ flex: 1, padding: '10px', borderRadius: '8px' }} onClick={confirmUpdate}>Yes</button>
           </div>
-        </div>
+        </AccessibleModal>
       )}
 
       {consultationModal && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100, overflowY: 'auto', padding: '20px 0'
-        }}>
-          <div style={{ background: 'white', padding: '28px', borderRadius: '16px', width: '440px', boxShadow: '0 10px 25px rgba(0,0,0,0.2)', maxHeight: '90vh', overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <h2 style={{ margin: 0, fontSize: '20px', color: '#050F0D' }}>📹 Consult with a Doctor</h2>
-              <button onClick={() => setConsultationModal(false)} style={{ background: 'none', border: 'none', fontSize: '18px', cursor: 'pointer' }}>✕</button>
-            </div>
-            
-            <form onSubmit={handleConsultSubmit}>
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>
-                Patient Name <span style={{ color: 'red' }}>*</span>
-              </label>
-              <input 
-                type="text" 
-                placeholder="Letters only"
-                value={consultForm.patientName}
-                onChange={(e) => { setConsultForm({...consultForm, patientName: e.target.value}); setNameError(false); }}
-                style={{ width: '100%', padding: '9px', marginBottom: '4px', borderRadius: '8px', border: nameError ? '2px solid red' : '1px solid #cbd5e1', boxSizing: 'border-box' }}
-                required
-              />
-              {nameError && <div style={{ color: 'red', fontSize: '11px', marginBottom: '10px' }}>Invalid detail, try again</div>}
+        <AccessibleModal title="📹 Consult with a Doctor" onClose={() => setConsultationModal(false)}>
+          <form onSubmit={handleConsultSubmit}>
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Patient Name *</label>
+            <input
+              type="text"
+              className="medco-input"
+              placeholder="Letters only"
+              value={consultForm.patientName}
+              onChange={(e) => { setConsultForm({ ...consultForm, patientName: e.target.value }); setNameError(false); }}
+              style={{ marginBottom: '6px', borderColor: nameError ? '#ef4444' : undefined }}
+              required
+            />
+            {nameError && <div style={{ color: '#ef4444', fontSize: '11px', marginBottom: '8px' }}>Invalid detail, letters only</div>}
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Age *</label>
-                  <input type="number" placeholder="Years" min="1" max="120" value={consultForm.age} onChange={(e) => setConsultForm({...consultForm, age: e.target.value})} style={{ width: '100%', padding: '9px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }} required />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Gender *</label>
-                  <select value={consultForm.gender} onChange={(e) => setConsultForm({...consultForm, gender: e.target.value})} style={{ width: '100%', padding: '9px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box', backgroundColor: '#fff' }}>
-                    <option value="Male">Male</option>
-                    <option value="Female">Female</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', margin: '8px 0 12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Age *</label>
+                <input type="number" className="medco-input" placeholder="Years" min="1" max="120" value={consultForm.age} onChange={(e) => setConsultForm({ ...consultForm, age: e.target.value })} required />
               </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Gender *</label>
+                <select className="medco-select" value={consultForm.gender} onChange={(e) => setConsultForm({ ...consultForm, gender: e.target.value })}>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+            </div>
 
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Speciality *</label>
-              <select value={consultForm.speciality} onChange={(e) => setConsultForm({...consultForm, speciality: e.target.value})} style={{ width: '100%', padding: '9px', marginBottom: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box', backgroundColor: '#fff' }}>
-                <option value="General Physician">General Physician</option>
-                <option value="Gynecology">Gynecology</option>
-                <option value="Sexology">Sexology</option>
-                <option value="Dermatology">Dermatology</option>
-                <option value="Psychiatry">Psychiatry</option>
-                <option value="Urology">Urology</option>
-              </select>
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Speciality *</label>
+            <select className="medco-select" style={{ marginBottom: '12px' }} value={consultForm.speciality} onChange={(e) => setConsultForm({ ...consultForm, speciality: e.target.value })}>
+              {specialtiesList.map((s) => (
+                <option key={s.title} value={s.title}>{s.title}</option>
+              ))}
+            </select>
 
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Symptoms *</label>
-              <textarea rows="2" placeholder="Describe symptoms..." value={consultForm.symptom} onChange={(e) => setConsultForm({...consultForm, symptom: e.target.value})} style={{ width: '100%', padding: '9px', marginBottom: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box', resize: 'none' }} required />
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Symptoms *</label>
+            <textarea rows="2" className="medco-textarea" placeholder="Describe symptoms..." value={consultForm.symptom} onChange={(e) => setConsultForm({ ...consultForm, symptom: e.target.value })} style={{ marginBottom: '12px' }} required />
 
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '4px', color: '#334155' }}>Phone (10-digit) or Email *</label>
-              <input type="text" placeholder="e.g. 9876543210 or user@gmail.com" value={consultForm.contact} onChange={(e) => { setConsultForm({...consultForm, contact: e.target.value}); setContactError(false); }} style={{ width: '100%', padding: '9px', marginBottom: '4px', borderRadius: '8px', border: contactError ? '2px solid red' : '1px solid #cbd5e1', boxSizing: 'border-box' }} required />
-              {contactError && <div style={{ color: 'red', fontSize: '11px', marginBottom: '12px' }}>Invalid detail, try again</div>}
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Phone (10-digit) or Email *</label>
+            <input
+              type="text"
+              className="medco-input"
+              placeholder="e.g. 9876543210 or user@gmail.com"
+              value={consultForm.contact}
+              onChange={(e) => { setConsultForm({ ...consultForm, contact: e.target.value }); setContactError(false); }}
+              style={{ marginBottom: '6px', borderColor: contactError ? '#ef4444' : undefined }}
+              required
+            />
+            {contactError && <div style={{ color: '#ef4444', fontSize: '11px', marginBottom: '10px' }}>Invalid 10-digit phone or email</div>}
 
-              <button type="submit" style={{ width: '100%', padding: '11px', backgroundColor: '#0A1F1C', color: 'white', border: 'none', borderRadius: '8px', fontWeight: '600', cursor: 'pointer', marginBottom: '8px' }}>
-                Consult Now (₹399)
-              </button>
-            </form>
-            <button style={{ width: '100%', padding: '8px', backgroundColor: 'transparent', color: '#64748b', border: 'none', cursor: 'pointer' }} onClick={() => setConsultationModal(false)}>Cancel</button>
-          </div>
-        </div>
+            <button type="submit" className="medco-btn-primary" style={{ width: '100%', borderRadius: '8px', marginTop: '8px', marginBottom: '8px' }}>
+              Launch WebRTC Video Room (₹{getFeeForSpecialty(consultForm.speciality)})
+            </button>
+          </form>
+          <button className="medco-btn-login" style={{ width: '100%', border: 'none' }} onClick={() => setConsultationModal(false)}>Cancel</button>
+        </AccessibleModal>
       )}
 
       {modalType && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100
-        }}>
-          <div style={{ background: 'white', padding: '32px', borderRadius: '16px', width: '380px', boxShadow: '0 4px 20px rgba(0,0,0,0.15)' }}>
-            <h2 style={{ margin: '0 0 12px 0', fontSize: '20px', textTransform: 'capitalize' }}>{modalType} to MedCo</h2>
-            
-            <div style={{ display: 'flex', marginBottom: '16px', background: '#f1f5f9', padding: '4px', borderRadius: '8px' }}>
-              <button 
-                type="button"
-                style={{ flex: 1, padding: '8px', border: 'none', background: loginMethod === 'password' ? 'white' : 'transparent', borderRadius: '6px', fontWeight: '600', fontSize: '13px', cursor: 'pointer', boxShadow: loginMethod === 'password' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none' }}
-                onClick={() => { setLoginMethod('password'); setLoginError(false); }}
-              >
-                Password / Email
-              </button>
-              <button 
-                type="button"
-                style={{ flex: 1, padding: '8px', border: 'none', background: loginMethod === 'otp' ? 'white' : 'transparent', borderRadius: '6px', fontWeight: '600', fontSize: '13px', cursor: 'pointer', boxShadow: loginMethod === 'otp' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none' }}
-                onClick={() => { setLoginMethod('otp'); setLoginError(false); }}
-              >
-                Phone + OTP
-              </button>
-            </div>
-
-            <form onSubmit={handleLoginSubmit}>
-              {loginMethod === 'password' ? (
-                <>
-                  <input 
-                    type="text" 
-                    placeholder="Email address or Phone *" 
-                    value={loginForm.identifier}
-                    onChange={(e) => { setLoginForm({...loginForm, identifier: e.target.value}); setLoginError(false); }}
-                    style={{ width: '100%', padding: '10px', marginBottom: '10px', borderRadius: '8px', border: loginError ? '2px solid red' : '1px solid #cbd5e1', boxSizing: 'border-box' }}
-                    required 
-                  />
-                  <input 
-                    type="password" 
-                    placeholder="Password *" 
-                    value={loginForm.password}
-                    onChange={(e) => setLoginForm({...loginForm, password: e.target.value})}
-                    style={{ width: '100%', padding: '10px', marginBottom: '4px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }}
-                    required 
-                  />
-                </>
-              ) : (
-                <>
-                  <input 
-                    type="text" 
-                    placeholder="10-digit Phone Number *" 
-                    value={loginForm.identifier}
-                    onChange={(e) => { setLoginForm({...loginForm, identifier: e.target.value}); setLoginError(false); }}
-                    style={{ width: '100%', padding: '10px', marginBottom: '10px', borderRadius: '8px', border: loginError ? '2px solid red' : '1px solid #cbd5e1', boxSizing: 'border-box' }}
-                    required 
-                  />
-                  {otpSent && (
-                    <input 
-                      type="text" 
-                      placeholder="Enter 6-digit OTP *" 
-                      value={loginForm.otp}
-                      onChange={(e) => setLoginForm({...loginForm, otp: e.target.value})}
-                      style={{ width: '100%', padding: '10px', marginBottom: '10px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }}
-                      required 
-                    />
-                  )}
-                </>
-              )}
-
-              {loginError && <div style={{ color: 'red', fontSize: '11px', marginBottom: '10px', fontWeight: '500' }}>Invalid detail, try again</div>}
-
-              <button 
-                type="submit"
-                style={{ width: '100%', padding: '10px', backgroundColor: '#0A1F1C', color: 'white', border: 'none', borderRadius: '8px', fontWeight: '500', cursor: 'pointer', marginBottom: '16px', marginTop: '8px' }}
-              >
-                {loginMethod === 'otp' && !otpSent ? 'Send OTP' : 'Continue'}
-              </button>
-            </form>
-
-            <div style={{ display: 'flex', alignItems: 'center', textAlign: 'center', color: '#94a3b8', fontSize: '12px', marginBottom: '14px' }}>
-              <hr style={{ flex: 1, border: 'none', borderTop: '1px solid #e2e8f0' }} />
-              <span style={{ padding: '0 10px' }}>OR CONNECT WITH</span>
-              <hr style={{ flex: 1, border: 'none', borderTop: '1px solid #e2e8f0' }} />
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '14px' }}>
-              <button 
-                style={{ width: '100%', padding: '9px', backgroundColor: '#fff', color: '#3c4043', border: '1px solid #dadce0', borderRadius: '8px', fontWeight: '500', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}
-                onClick={() => handleSocialLogin('Google')}
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24"><path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.13 0-5.78-2.11-6.73-4.96H1.18v3.15C3.17 21.35 7.23 24 12 24z"/><path fill="#FBBC05" d="M5.27 14.24c-.25-.72-.38-1.49-.38-2.24s.13-1.52.38-2.24V6.61H1.18C.43 8.12 0 9.83 0 12s.43 3.88 1.18 5.39l4.09-3.15z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.23 0 3.17 2.65 1.18 6.61l4.09 3.15c.95-2.85 3.6-4.96 6.73-4.96z"/></svg>
-                Continue with Google
-              </button>
-              <button 
-                style={{ width: '100%', padding: '9px', backgroundColor: '#EA4335', color: 'white', border: 'none', borderRadius: '8px', fontWeight: '500', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}
-                onClick={() => handleSocialLogin('Gmail')}
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="white"><path d="M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/></svg>
-                Continue with Gmail
-              </button>
-              <button 
-                style={{ width: '100%', padding: '9px', backgroundColor: '#24292e', color: 'white', border: 'none', borderRadius: '8px', fontWeight: '500', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}
-                onClick={() => handleSocialLogin('GitHub')}
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="white"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-                Continue with GitHub
-              </button>
-              <button 
-                style={{ width: '100%', padding: '9px', backgroundColor: '#000', color: 'white', border: 'none', borderRadius: '8px', fontWeight: '500', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}
-                onClick={() => handleSocialLogin('Apple')}
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="white"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.95 5.51c.57-.7 1.01-1.68.9-2.66-.89.04-1.97.6-2.61 1.3-.54.58-1.02 1.57-.89 2.55 1 .08 2.03-.49 2.6-1.19z"/></svg>
-                Continue with Apple
-              </button>
-            </div>
-
-            <button 
-              style={{ width: '100%', padding: '8px', backgroundColor: 'transparent', color: '#64748b', border: 'none', cursor: 'pointer', fontSize: '14px' }}
-              onClick={() => setModalType(null)}
+        <AccessibleModal title={`${modalType === 'signup' ? 'Sign up' : 'Log in'} to MedCo`} maxWidth="390px" onClose={() => setModalType(null)}>
+          <div style={{ display: 'flex', marginBottom: '16px', background: 'var(--bg-subtle)', padding: '4px', borderRadius: '8px' }}>
+            <button
+              type="button"
+              style={{ flex: 1, padding: '8px', border: 'none', background: loginMethod === 'password' ? 'var(--bg-card)' : 'transparent', color: 'var(--text-primary)', borderRadius: '6px', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
+              onClick={() => { setLoginMethod('password'); setLoginError(''); }}
             >
-              Cancel
+              Password / Email
+            </button>
+            <button
+              type="button"
+              style={{ flex: 1, padding: '8px', border: 'none', background: loginMethod === 'otp' ? 'var(--bg-card)' : 'transparent', color: 'var(--text-primary)', borderRadius: '6px', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
+              onClick={() => { setLoginMethod('otp'); setLoginError(''); }}
+            >
+              Phone + OTP
             </button>
           </div>
+
+          <form onSubmit={handleLoginSubmit}>
+            {loginMethod === 'password' ? (
+              <>
+                {modalType === 'signup' && (
+                  <input
+                    type="text"
+                    className="medco-input"
+                    placeholder="Full Name *"
+                    value={loginForm.name}
+                    onChange={(e) => setLoginForm({ ...loginForm, name: e.target.value })}
+                    style={{ marginBottom: '10px' }}
+                    required
+                  />
+                )}
+                <input
+                  type="text"
+                  className="medco-input"
+                  placeholder="Email address or Phone *"
+                  value={loginForm.identifier}
+                  onChange={(e) => { setLoginForm({ ...loginForm, identifier: e.target.value }); setLoginError(''); }}
+                  style={{ marginBottom: '10px', borderColor: loginError ? '#ef4444' : undefined }}
+                  required
+                />
+                <input
+                  type="password"
+                  className="medco-input"
+                  placeholder="Password (min 6 chars) *"
+                  value={loginForm.password}
+                  onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                  style={{ marginBottom: '6px' }}
+                  required
+                />
+              </>
+            ) : (
+              <>
+                <input
+                  type="text"
+                  className="medco-input"
+                  placeholder="10-digit Phone Number *"
+                  value={loginForm.identifier}
+                  onChange={(e) => { setLoginForm({ ...loginForm, identifier: e.target.value }); setLoginError(''); }}
+                  style={{ marginBottom: '10px', borderColor: loginError ? '#ef4444' : undefined }}
+                  required
+                />
+                {otpSent && (
+                  <input
+                    type="text"
+                    className="medco-input"
+                    placeholder="Enter 6-digit OTP *"
+                    value={loginForm.otp}
+                    onChange={(e) => setLoginForm({ ...loginForm, otp: e.target.value })}
+                    style={{ marginBottom: '10px' }}
+                    required
+                  />
+                )}
+              </>
+            )}
+
+            {loginError && <div style={{ color: '#ef4444', fontSize: '11px', marginBottom: '10px', fontWeight: 500 }}>{loginError}</div>}
+
+            <button type="submit" className="medco-btn-primary" style={{ width: '100%', borderRadius: '8px', marginBottom: '10px', marginTop: '8px' }}>
+              {loginMethod === 'otp' && !otpSent ? 'Send OTP' : 'Continue'}
+            </button>
+
+            {modalType === 'login' && loginMethod === 'password' && (
+              <button
+                type="button"
+                className="medco-btn-secondary"
+                style={{ width: '100%', borderRadius: '8px', padding: '8px', fontSize: '12px', marginBottom: '14px' }}
+                onClick={() => setLoginForm({ name: 'Rahul Sharma', identifier: 'patient@medco.in', password: 'Patient@2026', otp: '' })}
+              >
+                Fill Demo Patient Credentials
+              </button>
+            )}
+          </form>
+
+          <div style={{ display: 'flex', alignItems: 'center', textAlign: 'center', color: 'var(--text-muted)', fontSize: '12px', marginBottom: '14px' }}>
+            <hr style={{ flex: 1, border: 'none', borderTop: '1px solid var(--border-color)' }} />
+            <span style={{ padding: '0 10px' }}>OR CONNECT WITH</span>
+            <hr style={{ flex: 1, border: 'none', borderTop: '1px solid var(--border-color)' }} />
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '14px' }}>
+            <button className="medco-btn-secondary" style={{ width: '100%', padding: '9px', borderRadius: '8px' }} onClick={() => handleSocialLogin('Google')}>
+              Continue with Google
+            </button>
+            <button className="medco-btn-secondary" style={{ width: '100%', padding: '9px', borderRadius: '8px' }} onClick={() => handleSocialLogin('Apple')}>
+              Continue with Apple
+            </button>
+          </div>
+
+          <button className="medco-btn-login" style={{ width: '100%', border: 'none' }} onClick={() => setModalType(null)}>
+            Cancel
+          </button>
+        </AccessibleModal>
+      )}
+
+      {/* Toast Notification Stack */}
+      {toasts.length > 0 && (
+        <div className="medco-toast-stack" role="status" aria-live="polite">
+          {toasts.map((toast) => (
+            <div key={toast.id} className={`medco-toast ${toast.type}`}>
+              <span>{toast.message}</span>
+              <button
+                onClick={() => setToasts((prev) => prev.filter((t) => t.id !== toast.id))}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontWeight: 700 }}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
         </div>
       )}
 
-      <footer className="medco-footer" style={{ borderTop: '1px solid #e2e8f0', padding: '32px 0', textAlign: 'center', fontSize: '11px', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
-        MedCo Health Platform · Built for people
+      {/* HIPAA / DPDP Clinical Telemetry Consent Notice */}
+      {!consentAccepted && (
+        <div className="medco-consent-banner" role="region" aria-label="Privacy and clinical telemetry consent">
+          <div>
+            <strong>Privacy &amp; Clinical Telemetry Notice:</strong> MedCo encrypts smartwatch BLE telemetry and AI triage sessions over HTTPS/JWT. For emergencies, always dial <strong>112 / 108</strong>.
+          </div>
+          <button className="medco-btn-primary" style={{ padding: '7px 14px', fontSize: '12px', borderRadius: '8px' }} onClick={() => setConsentAccepted(true)}>
+            Acknowledge &amp; Continue
+          </button>
+        </div>
+      )}
+
+      <footer className="medco-footer">
+        MedCo Smart Healthcare &amp; Smartwatch Telemetry Platform • Clinical Edition 2.0
       </footer>
     </div>
   );

@@ -1,82 +1,224 @@
+:root,
+[data-theme='light'] {
+  --bg-page: #f6f8fa;
+  --bg-subtle: #eef2f6;
+  --bg-muted: #e6ecf2;
+  --bg-card: #ffffff;
+  --bg-header: rgba(255, 255, 255, 0.88);
+  --bg-accent: #0d9488;
+  --bg-accent-deep: #0f766e;
+  --bg-ink: #0f172a;
+  --bg-emerald-soft: rgba(13, 148, 136, 0.1);
+  --bg-amber-soft: rgba(245, 158, 11, 0.12);
+  --bg-red-soft: rgba(239, 68, 68, 0.1);
+  --text-primary: #1e293b;
+  --text-heading: #0b1324;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --text-on-accent: #ffffff;
+  --border-color: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05), 0 4px 16px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 12px 32px rgba(15, 23, 42, 0.08);
+  --shadow-3d: 0 24px 48px -12px rgba(13, 148, 136, 0.18);
+  --hero-glow: radial-gradient(circle at 80% 20%, rgba(13, 148, 136, 0.12), transparent 55%),
+               radial-gradient(circle at 15% 75%, rgba(14, 165, 233, 0.08), transparent 50%);
+}
+
+[data-theme='dark'] {
+  --bg-page: #070d0e;
+  --bg-subtle: #0d1618;
+  --bg-muted: #132023;
+  --bg-card: #0f1a1c;
+  --bg-header: rgba(7, 13, 14, 0.86);
+  --bg-accent: #14b8a6;
+  --bg-accent-deep: #0d9488;
+  --bg-ink: #f8fafc;
+  --bg-emerald-soft: rgba(20, 184, 166, 0.14);
+  --bg-amber-soft: rgba(245, 158, 11, 0.15);
+  --bg-red-soft: rgba(239, 68, 68, 0.16);
+  --text-primary: #e2e8f0;
+  --text-heading: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-on-accent: #041210;
+  --border-color: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 16px 36px rgba(0, 0, 0, 0.5);
+  --shadow-3d: 0 24px 48px -10px rgba(0, 0, 0, 0.7);
+  --hero-glow: radial-gradient(circle at 80% 20%, rgba(20, 184, 166, 0.14), transparent 55%),
+               radial-gradient(circle at 15% 75%, rgba(56, 189, 248, 0.08), transparent 50%);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg-page);
+  -webkit-font-smoothing: antialiased;
+}
+
 .medco-container {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  color: #0f172a;
-  background-color: #ffffff;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: var(--text-primary);
+  background-color: var(--bg-page);
+  background-image: var(--hero-glow);
+  background-attachment: fixed;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+h1, h2, h3, .medco-title, .medco-logo-box {
+  font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: -0.02em;
 }
 
 .medco-header {
-  border-bottom: 1px solid #e2e8f0;
-  background: #ffffff;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-header);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   position: sticky;
   top: 0;
-  z-index: 50;
+  z-index: 60;
 }
 
 .medco-nav-content {
-  max-width: 1280px;
+  max-width: 1380px;
   margin: 0 auto;
-  padding: 16px 40px;
+  padding: 10px 20px;
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
 }
 
 .medco-logo-box {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 10px;
   text-decoration: none;
-  font-weight: 700;
-  font-size: 20px;
-  color: #0A1F1C;
+  font-weight: 800;
+  font-size: 19px;
+  color: var(--text-heading);
 }
 
 .medco-logo-icon {
-  background: #0A1F1C;
-  color: white;
+  background: linear-gradient(135deg, var(--bg-accent), var(--bg-accent-deep));
+  color: var(--text-on-accent);
   width: 36px;
   height: 36px;
   display: flex;
   align-items: center;
   justify-content: center;
+  border-radius: 10px;
+  box-shadow: 0 4px 12px rgba(13, 148, 136, 0.28);
+}
+
+.medco-nav-links {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  background: var(--bg-subtle);
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+}
+
+.medco-nav-pill {
+  background: transparent;
+  color: var(--text-secondary);
+  border: none;
+  padding: 6px 10px;
   border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 12.5px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.16s ease;
+}
+
+.medco-nav-pill:hover {
+  color: var(--text-heading);
+  background: var(--bg-card);
+}
+
+.medco-nav-pill.active {
+  background: var(--bg-card);
+  color: var(--bg-accent);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
 }
 
 .medco-btn-group {
   display: flex;
-  gap: 12px;
+  gap: 8px;
+  align-items: center;
 }
 
 .medco-btn-login {
-  background: transparent;
-  border: 1px solid #cbd5e1;
-  padding: 8px 18px;
-  border-radius: 8px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  padding: 7px 13px;
+  border-radius: 9px;
   font-weight: 600;
+  font-size: 13px;
   cursor: pointer;
-  color: #0f172a;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.medco-btn-login:hover {
+  border-color: var(--bg-accent);
 }
 
 .medco-btn-signup {
-  background: #0A1F1C;
-  color: white;
+  background: var(--bg-accent);
+  color: var(--text-on-accent);
   border: none;
-  padding: 8px 18px;
-  border-radius: 8px;
-  font-weight: 600;
+  padding: 8px 15px;
+  border-radius: 9px;
+  font-weight: 700;
+  font-size: 13px;
   cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(13, 148, 136, 0.24);
 }
 
+.medco-theme-btn {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  padding: 7px 10px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Modern Clinical Hero */
 .medco-hero {
-  max-width: 1280px;
+  max-width: 1320px;
   margin: 0 auto;
-  padding: 60px 40px;
+  padding: 56px 24px 36px 24px;
   display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  gap: 40px;
+  grid-template-columns: 1.12fr 0.98fr;
+  gap: 44px;
   align-items: center;
 }
 
@@ -84,153 +226,421 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: #f1f5f9;
-  padding: 6px 12px;
+  background: var(--bg-emerald-soft);
+  border: 1px solid rgba(13, 148, 136, 0.22);
+  padding: 6px 14px;
   border-radius: 9999px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #0A1F1C;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--bg-accent);
   margin-bottom: 20px;
 }
 
-.medco-badge-dot {
+.medco-pulse-dot {
   width: 8px;
   height: 8px;
-  background: #10b981;
   border-radius: 50%;
+  background: #10b981;
+  display: inline-block;
+  animation: medcoPulse 1.5s infinite ease-in-out;
+}
+
+.medco-pulse-dot.alert {
+  background: #ef4444;
+}
+
+@keyframes medcoPulse {
+  0% { transform: scale(0.9); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65); }
+  70% { transform: scale(1.1); box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
+  100% { transform: scale(0.9); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
 }
 
 .medco-title {
-  font-size: 52px;
+  font-size: clamp(36px, 4.4vw, 54px);
   font-weight: 800;
-  line-height: 1.1;
-  margin-bottom: 20px;
-  color: #050F0D;
+  line-height: 1.08;
+  margin: 0 0 18px 0;
+  color: var(--text-heading);
 }
 
 .medco-title span {
-  color: #0A1F1C;
-  border-bottom: 4px solid #10b981;
+  background: linear-gradient(120deg, var(--bg-accent), #0284c7);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 .medco-desc {
-  font-size: 18px;
-  color: #475569;
-  line-height: 1.6;
-  margin-bottom: 30px;
+  font-size: 17px;
+  color: var(--text-secondary);
+  line-height: 1.65;
+  margin-bottom: 28px;
+  max-width: 560px;
 }
 
 .medco-hero-actions {
   display: flex;
-  gap: 16px;
-  margin-bottom: 40px;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 30px;
 }
 
 .medco-btn-primary {
-  background: #0A1F1C;
-  color: white;
+  background: linear-gradient(135deg, var(--bg-accent), var(--bg-accent-deep));
+  color: var(--text-on-accent);
   border: none;
-  padding: 14px 28px;
-  border-radius: 12px;
-  font-size: 16px;
-  font-weight: 600;
+  padding: 12px 22px;
+  border-radius: 11px;
+  font-size: 14px;
+  font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgba(10, 31, 28, 0.2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 6px 18px rgba(13, 148, 136, 0.24);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.medco-btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(13, 148, 136, 0.32);
 }
 
 .medco-btn-secondary {
-  background: #f1f5f9;
-  color: #0f172a;
-  border: none;
-  padding: 14px 28px;
-  border-radius: 12px;
-  font-size: 16px;
+  background: var(--bg-card);
+  color: var(--text-heading);
+  border: 1px solid var(--border-strong);
+  padding: 12px 20px;
+  border-radius: 11px;
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.medco-btn-secondary:hover:not(:disabled) {
+  border-color: var(--bg-accent);
+  background: var(--bg-subtle);
 }
 
 .medco-trust-tags {
   display: flex;
-  gap: 24px;
-  font-size: 13px;
+  gap: 18px;
+  flex-wrap: wrap;
+  font-size: 12px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--text-muted);
 }
 
-.medco-hero-image-wrapper {
-  position: relative;
+.medco-trust-tags span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
-.medco-hero-image {
-  width: 100%;
+/* Hero Telemetry Console Card */
+.medco-telemetry-console {
+  background: linear-gradient(160deg, #0b191c 0%, #061012 100%);
+  color: #f8fafc;
   border-radius: 24px;
-  box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+  padding: 24px;
+  border: 1px solid rgba(20, 184, 166, 0.28);
+  box-shadow: var(--shadow-3d);
+  position: relative;
+  overflow: hidden;
 }
 
-.medco-vitals-card {
-  position: absolute;
-  bottom: -20px;
-  left: -20px;
-  background: white;
-  padding: 16px 20px;
-  border-radius: 16px;
-  box-shadow: 0 10px 25px rgba(0,0,0,0.1);
-  display: flex;
-  align-items: center;
+.medco-console-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
   gap: 14px;
-  border: 1px solid #e2e8f0;
+  margin-top: 16px;
 }
 
-.medco-vitals-icon {
-  background: #e6f4f1;
-  color: #0A1F1C;
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 20px;
+.medco-console-metric {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 14px 16px;
 }
 
 .medco-features-grid {
-  max-width: 1280px;
+  max-width: 1320px;
   margin: 0 auto;
-  padding: 0 40px 80px 40px;
+  padding: 16px 24px 72px 24px;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 24px;
+  gap: 20px;
 }
 
 .medco-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  padding: 32px;
-  border-radius: 20px;
-  box-shadow: 0 4px 6px -1px rgba(0,0,0,0.02);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  padding: 26px;
+  border-radius: 18px;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.medco-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-md);
+  border-color: rgba(13, 148, 136, 0.35);
 }
 
 .medco-card-icon {
-  background: #f8fafc;
-  width: 50px;
-  height: 50px;
+  background: var(--bg-emerald-soft);
+  color: var(--bg-accent);
+  width: 46px;
+  height: 46px;
   border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 20px;
-  border: 1px solid #e2e8f0;
+  margin-bottom: 16px;
 }
 
 .medco-card-title {
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 700;
-  color: #050F0D;
-  margin-bottom: 8px;
+  color: var(--text-heading);
+  margin-bottom: 6px;
 }
 
 .medco-card-desc {
+  font-size: 13.5px;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+/* 3D Perspective Telemetry Pods */
+.vitals-3d-scene {
+  perspective: 1200px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 22px;
+  margin-bottom: 24px;
+}
+
+.vitals-3d-pod {
+  background: linear-gradient(145deg, var(--bg-card), var(--bg-subtle));
+  border: 1px solid var(--border-color);
+  border-radius: 20px;
+  padding: 24px;
+  box-shadow: var(--shadow-3d);
+  transform-style: preserve-3d;
+  transform: rotateX(3deg) rotateY(-2deg);
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease;
+  position: relative;
+  overflow: hidden;
+}
+
+.vitals-3d-pod:hover {
+  transform: rotateX(0deg) rotateY(0deg) translateY(-5px) scale(1.012);
+  border-color: var(--bg-accent);
+}
+
+.vitals-3d-pod.pod-alert {
+  border-color: #ef4444;
+  background: linear-gradient(145deg, var(--bg-card), var(--bg-red-soft));
+}
+
+.vitals-pod-depth {
+  transform: translateZ(16px);
+}
+
+.medco-section-wrap {
+  max-width: 1260px;
+  margin: 0 auto;
+  padding: 36px 24px 48px 24px;
+  width: 100%;
+  flex: 1;
+}
+
+.medco-surface {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.medco-input,
+.medco-select,
+.medco-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-page);
+  color: var(--text-primary);
   font-size: 14px;
-  color: #64748b;
-  line-height: 1.5;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.medco-input:focus,
+.medco-select:focus,
+.medco-textarea:focus {
+  border-color: var(--bg-accent);
+}
+
+.medco-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.68);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 120;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.medco-modal-box {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  padding: 26px;
+  border-radius: 18px;
+  width: 100%;
+  max-width: 470px;
+  box-shadow: var(--shadow-md);
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
+.medco-footer {
+  border-top: 1px solid var(--border-color);
+  padding: 24px 20px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+  margin-top: auto;
+  background: var(--bg-card);
+}
+
+.medco-toast-stack {
+  position: fixed;
+  bottom: 22px;
+  right: 22px;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 380px;
+  width: calc(100vw - 44px);
+}
+
+.medco-toast {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-left: 4px solid var(--bg-accent);
+  border-radius: 12px;
+  padding: 12px 16px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 13px;
+  animation: toastSlideIn 0.22s ease-out;
+}
+
+.medco-toast.error {
+  border-left-color: #ef4444;
+}
+
+.medco-toast.warning {
+  border-left-color: #f59e0b;
+}
+
+@keyframes toastSlideIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.medco-ecg-box {
+  background: #061113;
+  border: 1px solid rgba(20, 184, 166, 0.24);
+  border-radius: 18px;
+  padding: 18px 20px;
+  color: #e2e8f0;
+  margin-bottom: 24px;
+  box-shadow: var(--shadow-md);
+}
+
+.medco-video-stage {
+  background: #061012;
+  color: #f8fafc;
+  border-radius: 18px;
+  padding: 20px;
+  border: 1px solid rgba(20, 184, 166, 0.25);
+  min-height: 390px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.medco-mobile-menu-btn {
+  display: none;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  padding: 7px 11px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.medco-consent-banner {
+  background: var(--bg-card);
+  border-top: 1px solid var(--border-color);
+  padding: 12px 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 1180px) {
+  .medco-nav-content {
+    flex-wrap: wrap;
+  }
+  .medco-hero {
+    grid-template-columns: 1fr;
+  }
+  .medco-features-grid,
+  .vitals-3d-scene {
+    grid-template-columns: 1fr;
+  }
+  .medco-doctor-row {
+    grid-template-columns: 1fr !important;
+  }
+  .medco-mobile-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .medco-nav-links {
+    display: none;
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 8px;
+  }
+  .medco-nav-links.open {
+    display: flex;
+  }
 }

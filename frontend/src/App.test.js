@@ -1,8 +1,144 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import App from './App';
+import {
+  buildVitalsCSV,
+  evaluateVitalsAlert,
+  parseHeartRatePacket,
+  parseBloodPressurePacket
+} from './utils/smartwatchTelemetry';
+import { analyzeSymptomsLocally } from './utils/symptomTriage';
 
-test('renders learn react link', () => {
+beforeAll(() => {
+  window.scrollTo = jest.fn();
+  HTMLCanvasElement.prototype.getContext = jest.fn(() => null);
+});
+
+beforeEach(() => {
+  localStorage.clear();
+  window.history.pushState({}, '', '/');
+  global.fetch = jest.fn((url) => {
+    if (String(url).includes('/api/doctor/login')) {
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          success: true,
+          doctor: { name: 'Dr. Sharma', email: 'doctor@medco.in', regId: 'NMC-IND-48291', role: 'doctor' },
+          token: 'test-jwt-token'
+        })
+      });
+    }
+    return Promise.reject(new Error('offline'));
+  });
+});
+
+test('renders MedCo home hero, navigation views, and toggles dark theme', () => {
   render(<App />);
-  const linkElement = screen.getByText(/learn react/i);
-  expect(linkElement).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /MedCo/i })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Vitals & Watch/i })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Personal Nurse AI' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /My Records & Rx/i })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Doctor Portal/i })).toBeInTheDocument();
+
+  const themeBtn = screen.getByRole('button', { name: /Dark/i });
+  fireEvent.click(themeBtn);
+  expect(screen.getByRole('button', { name: /Light/i })).toBeInTheDocument();
+});
+
+test('navigates to 3D Live Vitals Dashboard, updates URL path, and closes SOS modal on Escape', () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: /Vitals & Watch/i }));
+  expect(screen.getByText(/3D Live Smartwatch Vitals Dashboard/i)).toBeInTheDocument();
+  expect(screen.getByText(/Lead II Live ECG Telemetry/i)).toBeInTheDocument();
+  expect(window.location.pathname).toBe('/vitals');
+
+  fireEvent.click(screen.getByRole('button', { name: /Emergency SOS/i }));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+test('gates Doctor Portal behind credentials and authenticates demo practitioner', async () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: /Doctor Portal/i }));
+  expect(screen.getByText(/Doctor Portal Sign-In/i)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /Fill Demo Credentials/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Authenticate & Enter Doctor Portal/i }));
+  expect(await screen.findByText(/Duty Status: Available/i)).toBeInTheDocument();
+});
+
+test('parses BLE Heart Rate and Blood Pressure packets and builds CSV', () => {
+  const hrBuffer = new ArrayBuffer(2);
+  const hrView = new DataView(hrBuffer);
+  hrView.setUint8(0, 0x00);
+  hrView.setUint8(1, 84);
+  expect(parseHeartRatePacket(hrView)).toBe(84);
+
+  const bpBuffer = new ArrayBuffer(7);
+  const bpView = new DataView(bpBuffer);
+  bpView.setUint8(0, 0x00);
+  bpView.setUint16(1, 132, true);
+  bpView.setUint16(3, 86, true);
+  bpView.setUint16(5, 101, true);
+  expect(parseBloodPressurePacket(bpView)).toEqual({ systolic: 132, diastolic: 86 });
+
+  const csv = buildVitalsCSV([
+    { timestamp: '2026-12-14T00:00:00Z', heartRate: 74, systolic: 120, diastolic: 78, spo2: 98, steps: 1000, source: 'ble' }
+  ]);
+  expect(csv).toContain('HeartRate_BPM');
+  expect(csv).toContain('74,120,78,98,1000,ble,NORMAL');
+});
+
+test('triggers abnormal vitals alert when HR > 110 or BP > 140/90', () => {
+  const normal = evaluateVitalsAlert({ heartRate: 74, systolic: 120, diastolic: 78, spo2: 98 });
+  expect(normal.isAbnormal).toBe(false);
+
+  const elevated = evaluateVitalsAlert({ heartRate: 118, systolic: 150, diastolic: 95, spo2: 97 });
+  expect(elevated.isAbnormal).toBe(true);
+  expect(elevated.recommendedDept).toBe('Cardiology');
+});
+
+test('routes symptoms to appropriate clinical departments including Orthopedics', () => {
+  const eyeResult = analyzeSymptomsLocally('I have eye irritation and redness', {
+    heartRate: 72,
+    systolic: 120,
+    diastolic: 78,
+    spo2: 98
+  });
+  expect(eyeResult.department).toBe('Ophthalmology');
+
+  const orthoResult = analyzeSymptomsLocally('Severe knee pain after running', {
+    heartRate: 72,
+    systolic: 120,
+    diastolic: 78,
+    spo2: 98
+  });
+  expect(orthoResult.department).toBe('Orthopedics');
+});
+
+test('Personal Nurse asks follow-up question first, then renders structured guidance and booking CTA', async () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: 'Personal Nurse AI' }));
+
+  fireEvent.click(screen.getByRole('button', { name: /Headache since morning/i }));
+  expect(await screen.findByText(/How long have you had this headache/i)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /2–3 days \(Moderate\)/i }));
+  expect(await screen.findByText(/Desprin or Paracetamol/i)).toBeInTheDocument();
+
+  const ctaBtn = await screen.findByRole('button', { name: /Contact General Physician Department Now/i });
+  fireEvent.click(ctaBtn);
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  expect(screen.getByText(/Proceed to Payment/i)).toBeInTheDocument();
+});
+
+test('Allergy Guard blocks Desprin when patient has Aspirin allergy', () => {
+  const result = analyzeSymptomsLocally(
+    'Severe headache since morning',
+    { heartRate: 74, systolic: 120, diastolic: 78, spo2: 98 },
+    ['Aspirin']
+  );
+  expect(result.structured.basicOtc).toContain('ALLERGY GUARD');
+  expect(result.structured.basicOtc).toContain('Avoid Desprin/Aspirin');
 });

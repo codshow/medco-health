@@ -1,0 +1,316 @@
+import React, { useState } from 'react';
+import { exportPrescriptionPDF } from '../utils/pdfPrescription';
+import { downloadAppointmentICS } from '../utils/calendarExport';
+
+export default function RecordsRxView({
+  prescriptions,
+  appointments,
+  visitTimeline,
+  vitals,
+  profile,
+  adherenceMap,
+  refillRequests,
+  onRequestRefill,
+  onToggleDose,
+  onSaveProfile,
+  onCancelAppointment,
+  onRescheduleAppointment,
+  onToast
+}) {
+  const [searchTerm, setSearchTerm] = useState('');
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    bloodGroup: profile?.bloodGroup || 'O+',
+    allergiesText: (profile?.allergies || []).join(', '),
+    emergencyContact: profile?.emergencyContact || ''
+  });
+  const [rescheduleTarget, setRescheduleTarget] = useState(null);
+  const [rescheduleDate, setRescheduleDate] = useState('');
+  const [rescheduleSlot, setRescheduleSlot] = useState('10:00 AM - 10:30 AM');
+
+  const todayStr = new Date().toISOString().split('T')[0];
+  const hasPendingRefill = (rxId) => refillRequests.some((req) => req.rxId === rxId);
+
+  const filteredRx = prescriptions.filter((rx) => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      rx.rxId.toLowerCase().includes(q) ||
+      rx.doctorName.toLowerCase().includes(q) ||
+      rx.diagnosis.toLowerCase().includes(q) ||
+      rx.medications.some((m) => m.name.toLowerCase().includes(q))
+    );
+  });
+
+  const handleProfileSubmit = (e) => {
+    e.preventDefault();
+    const allergies = profileForm.allergiesText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    onSaveProfile({
+      bloodGroup: profileForm.bloodGroup,
+      allergies,
+      emergencyContact: profileForm.emergencyContact
+    });
+    setEditingProfile(false);
+  };
+
+  const handleRescheduleSubmit = (e) => {
+    e.preventDefault();
+    if (!rescheduleTarget || !rescheduleDate || rescheduleDate < todayStr) return;
+    onRescheduleAppointment(rescheduleTarget.id, rescheduleDate, rescheduleSlot);
+    setRescheduleTarget(null);
+  };
+
+  return (
+    <div className="medco-section-wrap">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '16px', marginBottom: '22px' }}>
+        <div>
+          <h1 style={{ fontSize: '30px', fontWeight: 800, color: 'var(--text-heading)', margin: '0 0 6px 0' }}>
+            My Medical Records, Appointments &amp; Rx
+          </h1>
+          <p style={{ color: 'var(--text-muted)', fontSize: '14px', margin: 0 }}>
+            Manage your clinical profile &amp; allergies, reschedule visits, log medication adherence, and export verified PDF Rx.
+          </p>
+        </div>
+        <div className="medco-surface" style={{ padding: '10px 16px', fontSize: '13px', fontWeight: 600 }}>
+          Attached Telemetry: <strong>{vitals.systolic}/{vitals.diastolic} mmHg</strong> • <strong>{vitals.heartRate} bpm</strong> • SpO2 {vitals.spo2}%
+        </div>
+      </div>
+
+      {/* Clinical Profile & Allergy Guard Card */}
+      <div className="medco-surface" style={{ padding: '20px', marginBottom: '26px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: editingProfile ? '14px' : 0 }}>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '15px', color: 'var(--text-heading)' }}>
+              Clinical Profile &amp; Allergy Contraindication Guard
+            </div>
+            <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+              Blood Group: <strong>{profile?.bloodGroup || 'O+'}</strong> • Known Allergies:{' '}
+              <strong>{(profile?.allergies || []).length > 0 ? profile.allergies.join(', ') : 'None recorded'}</strong> • Emergency Contact:{' '}
+              <strong>{profile?.emergencyContact || 'Not set'}</strong>
+            </div>
+          </div>
+          <button className="medco-btn-secondary" style={{ padding: '7px 14px', fontSize: '12px' }} onClick={() => setEditingProfile((v) => !v)}>
+            {editingProfile ? 'Cancel' : 'Edit Allergies & Profile'}
+          </button>
+        </div>
+
+        {editingProfile && (
+          <form onSubmit={handleProfileSubmit} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', paddingTop: '12px', borderTop: '1px solid var(--border-color)' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Blood Group</label>
+              <select className="medco-select" value={profileForm.bloodGroup} onChange={(e) => setProfileForm({ ...profileForm, bloodGroup: e.target.value })}>
+                {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map((bg) => (
+                  <option key={bg} value={bg}>{bg}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Allergies (comma-separated, e.g. Aspirin, Sulfa)</label>
+              <input className="medco-input" value={profileForm.allergiesText} onChange={(e) => setProfileForm({ ...profileForm, allergiesText: e.target.value })} placeholder="e.g. Aspirin, Penicillin" />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Emergency Contact</label>
+              <input className="medco-input" value={profileForm.emergencyContact} onChange={(e) => setProfileForm({ ...profileForm, emergencyContact: e.target.value })} placeholder="10-digit mobile" />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+              <button type="submit" className="medco-btn-primary" style={{ width: '100%' }}>Save Clinical Profile</button>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {/* Scheduled Appointments (Cancel / Reschedule / .ics Calendar) */}
+      {appointments && appointments.length > 0 && (
+        <div style={{ marginBottom: '30px' }}>
+          <h2 style={{ fontSize: '19px', fontWeight: 700, color: 'var(--text-heading)', marginBottom: '12px' }}>
+            My Booked Appointments ({appointments.length})
+          </h2>
+          <div style={{ display: 'grid', gap: '12px' }}>
+            {appointments.map((appt) => (
+              <div key={appt.id} className="medco-surface" style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '15px', color: 'var(--text-heading)' }}>
+                    {appt.selectedDoctor} ({appt.speciality}) —{' '}
+                    <span style={{ color: appt.status === 'Cancelled' ? '#ef4444' : '#10b981' }}>{appt.status || 'Confirmed'}</span>
+                  </div>
+                  <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
+                    {appt.date} • {appt.timeSlot} • {appt.visitMode} • Patient: {appt.patientName}
+                  </div>
+                </div>
+                {appt.status !== 'Cancelled' && (
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button className="medco-btn-secondary" style={{ padding: '7px 12px', fontSize: '12px' }} onClick={() => { downloadAppointmentICS(appt); if (onToast) onToast('Calendar invite (.ics) downloaded.', 'success'); }}>
+                      Add to Calendar (.ics)
+                    </button>
+                    <button
+                      className="medco-btn-secondary"
+                      style={{ padding: '7px 12px', fontSize: '12px' }}
+                      onClick={() => {
+                        setRescheduleTarget(appt);
+                        setRescheduleDate(appt.date >= todayStr ? appt.date : todayStr);
+                        setRescheduleSlot(appt.timeSlot);
+                      }}
+                    >
+                      Reschedule
+                    </button>
+                    <button
+                      className="medco-btn-login"
+                      style={{ padding: '7px 12px', fontSize: '12px', color: '#ef4444', borderColor: '#ef4444' }}
+                      onClick={() => onCancelAppointment(appt.id)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {rescheduleTarget && (
+        <div className="medco-surface" style={{ padding: '18px 20px', marginBottom: '24px', borderColor: 'var(--bg-accent)' }}>
+          <form onSubmit={handleRescheduleSubmit} style={{ display: 'flex', gap: '12px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>New Date ({rescheduleTarget.selectedDoctor})</label>
+              <input type="date" className="medco-input" min={todayStr} value={rescheduleDate} onChange={(e) => setRescheduleDate(e.target.value)} required />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>New Slot</label>
+              <select className="medco-select" value={rescheduleSlot} onChange={(e) => setRescheduleSlot(e.target.value)}>
+                <option value="10:00 AM - 10:30 AM">10:00 AM - 10:30 AM</option>
+                <option value="11:30 AM - 12:00 PM">11:30 AM - 12:00 PM</option>
+                <option value="03:00 PM - 03:30 PM">03:00 PM - 03:30 PM</option>
+                <option value="05:00 PM - 05:30 PM">05:00 PM - 05:30 PM</option>
+              </select>
+            </div>
+            <button type="submit" className="medco-btn-primary">Confirm Reschedule</button>
+            <button type="button" className="medco-btn-login" onClick={() => setRescheduleTarget(null)}>Cancel</button>
+          </form>
+        </div>
+      )}
+
+      {/* Search Prescriptions */}
+      <div style={{ marginBottom: '18px', maxWidth: '420px' }}>
+        <input
+          type="text"
+          className="medco-input"
+          placeholder="Search Rx by ID, doctor, diagnosis, or medication..."
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+        />
+      </div>
+
+      {/* Official Read-Only Prescriptions */}
+      <h2 style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-heading)', marginBottom: '14px' }}>
+        Official Prescriptions ({filteredRx.length})
+      </h2>
+      <div style={{ display: 'grid', gap: '18px', marginBottom: '36px' }}>
+        {filteredRx.length === 0 ? (
+          <div className="medco-surface" style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
+            No prescriptions matched "{searchTerm}".
+          </div>
+        ) : (
+          filteredRx.map((rx) => {
+            const requested = hasPendingRefill(rx.rxId);
+            return (
+              <div key={rx.rxId} className="medco-surface" style={{ padding: '22px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '14px', borderBottom: '1px solid var(--border-color)', paddingBottom: '14px', marginBottom: '14px' }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-heading)' }}>℞ {rx.rxId}</span>
+                      <span style={{ background: 'var(--bg-emerald-soft)', color: 'var(--bg-accent)', fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '9999px' }}>
+                        Read-Only Verified Rx
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '14px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                      <strong>{rx.doctorName}</strong> ({rx.specialty}) • Issued {rx.date}
+                    </div>
+                    <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                      Patient: {rx.patientName} ({rx.age} yrs, {rx.gender}) • Diagnosis: <strong>{rx.diagnosis}</strong>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                    <button className="medco-btn-primary" style={{ padding: '9px 16px', fontSize: '13px' }} onClick={() => exportPrescriptionPDF(rx, vitals, (msg) => onToast && onToast(msg, 'warning'))}>
+                      Download PDF Rx
+                    </button>
+                    <button
+                      className="medco-btn-secondary"
+                      style={{ padding: '9px 16px', fontSize: '13px', opacity: requested ? 0.7 : 1 }}
+                      disabled={requested}
+                      onClick={() => onRequestRefill(rx)}
+                    >
+                      {requested ? 'Refill Requested' : 'Request Refill'}
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', marginBottom: '14px' }}>
+                  {rx.medications.map((med, idx) => {
+                    const doseKey = `${rx.rxId}-${idx}`;
+                    const taken = Boolean(adherenceMap?.[doseKey]);
+                    return (
+                      <div key={idx} style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '12px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                          <div style={{ fontWeight: 700, fontSize: '14px', color: 'var(--text-heading)' }}>{med.name}</div>
+                          <label style={{ fontSize: '11px', display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', color: taken ? '#10b981' : 'var(--text-muted)', fontWeight: 700 }}>
+                            <input type="checkbox" checked={taken} onChange={() => onToggleDose(doseKey, !taken)} />
+                            {taken ? 'Taken' : 'Log Dose'}
+                          </label>
+                        </div>
+                        <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>{med.schedule}</div>
+                        <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Duration: {med.duration}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', fontSize: '13px', color: 'var(--text-secondary)', background: 'var(--bg-subtle)', padding: '10px 14px', borderRadius: '10px' }}>
+                  <div><strong>Clinical Notes:</strong> {rx.notes}</div>
+                  <div><strong>Watch Snapshot:</strong> BP {vitals.systolic}/{vitals.diastolic} mmHg • HR {vitals.heartRate} bpm</div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Chronological Visit Timeline */}
+      <h2 style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-heading)', marginBottom: '14px' }}>
+        Chronological Visit Timeline ({visitTimeline.length})
+      </h2>
+      <div className="medco-surface" style={{ padding: '20px' }}>
+        {visitTimeline.map((visit, idx) => (
+          <div
+            key={visit.id}
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '12px',
+              padding: '14px 0',
+              borderBottom: idx !== visitTimeline.length - 1 ? '1px solid var(--border-color)' : 'none'
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '15px', color: 'var(--text-heading)' }}>
+                {visit.doctor} — {visit.department}
+              </div>
+              <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
+                {visit.date} • {visit.mode} • {visit.summary}
+              </div>
+            </div>
+            <span style={{ background: 'var(--bg-subtle)', padding: '5px 12px', borderRadius: '9999px', fontSize: '12px', fontWeight: 600 }}>
+              {visit.status}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
