@@ -15,12 +15,15 @@ export default function DoctorPortalView({
   appointments,
   activeCallRooms,
   patientAllergies,
+  customThresholds,
+  consecutiveAlerts = 0,
   vitals,
   watchStatus,
   refillRequests,
   onResolveRefill,
   onJoinVideoCall,
   onCompleteAppointment,
+  onUpdateThresholds,
   onOpenAddPatient,
   onEditPatient,
   onIssuePrescription
@@ -38,8 +41,15 @@ export default function DoctorPortalView({
   const [rxNotes, setRxNotes] = useState('Monitor smartwatch BP & HR twice daily and stay hydrated.');
   const [auditLogs, setAuditLogs] = useState([]);
   const [showAudit, setShowAudit] = useState(false);
+  const [editingLimits, setEditingLimits] = useState(false);
+  const [limitForm, setLimitForm] = useState({
+    sysHigh: customThresholds?.sysHigh || 140,
+    diaHigh: customThresholds?.diaHigh || 90,
+    hrHigh: customThresholds?.hrHigh || 110,
+    spo2Low: customThresholds?.spo2Low || 94
+  });
 
-  const livePatientAlert = evaluateVitalsAlert(vitals);
+  const livePatientAlert = evaluateVitalsAlert(vitals, customThresholds);
 
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
@@ -262,21 +272,70 @@ export default function DoctorPortalView({
       >
         <div>
           <div style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: livePatientAlert.isAbnormal ? '#ef4444' : '#10b981', marginBottom: '4px' }}>
-            {livePatientAlert.isAbnormal ? '🚨 Remote Smartwatch Threshold Alert' : '⌚ Remote Patient Smartwatch Feed'}
+            {consecutiveAlerts >= 3
+              ? `🚨 ESCALATED REMOTE TELEMETRY ALERT (${consecutiveAlerts} consecutive spikes)`
+              : livePatientAlert.isAbnormal
+              ? `⚠️ Remote Smartwatch Threshold Alert (${consecutiveAlerts || 1}/3)`
+              : '⌚ Remote Patient Smartwatch Feed'}
           </div>
           <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-heading)' }}>
             Active Patient Stream: BP {vitals.systolic}/{vitals.diastolic} mmHg • HR {vitals.heartRate} bpm • SpO2 {vitals.spo2}%
           </div>
           <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            Device: {watchStatus.deviceName} • {watchStatus.connected ? 'Live Streaming' : 'Last Synced Snapshot'}
+            Device: {watchStatus.deviceName} • Limits: BP {customThresholds?.sysHigh || 140}/{customThresholds?.diaHigh || 90} • HR {customThresholds?.hrHigh || 110} bpm
           </div>
         </div>
-        {livePatientAlert.isAbnormal && (
-          <div style={{ fontSize: '13px', fontWeight: 700, color: '#ef4444' }}>
-            {livePatientAlert.reasons.join(' | ')}
-          </div>
-        )}
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          {livePatientAlert.isAbnormal && (
+            <div style={{ fontSize: '13px', fontWeight: 700, color: '#ef4444' }}>
+              {livePatientAlert.reasons.join(' | ')}
+            </div>
+          )}
+          {onUpdateThresholds && (
+            <button className="medco-btn-secondary" style={{ padding: '7px 12px', fontSize: '12px' }} onClick={() => setEditingLimits((v) => !v)}>
+              {editingLimits ? 'Close Thresholds' : '⚙️ Set Custom BP/HR Limits'}
+            </button>
+          )}
+        </div>
       </div>
+
+      {editingLimits && onUpdateThresholds && (
+        <form
+          className="medco-surface"
+          style={{ padding: '16px 20px', marginBottom: '22px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '12px', alignItems: 'end' }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            onUpdateThresholds({
+              sysHigh: Number(limitForm.sysHigh),
+              diaHigh: Number(limitForm.diaHigh),
+              hrHigh: Number(limitForm.hrHigh),
+              hrLow: 50,
+              spo2Low: Number(limitForm.spo2Low)
+            });
+            setEditingLimits(false);
+          }}
+        >
+          <div>
+            <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, marginBottom: '4px' }}>Max Systolic (mmHg)</label>
+            <input type="number" className="medco-input" value={limitForm.sysHigh} onChange={(e) => setLimitForm({ ...limitForm, sysHigh: e.target.value })} />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, marginBottom: '4px' }}>Max Diastolic (mmHg)</label>
+            <input type="number" className="medco-input" value={limitForm.diaHigh} onChange={(e) => setLimitForm({ ...limitForm, diaHigh: e.target.value })} />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, marginBottom: '4px' }}>Max Heart Rate (bpm)</label>
+            <input type="number" className="medco-input" value={limitForm.hrHigh} onChange={(e) => setLimitForm({ ...limitForm, hrHigh: e.target.value })} />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, marginBottom: '4px' }}>Min SpO2 (%)</label>
+            <input type="number" className="medco-input" value={limitForm.spo2Low} onChange={(e) => setLimitForm({ ...limitForm, spo2Low: e.target.value })} />
+          </div>
+          <button type="submit" className="medco-btn-primary" style={{ padding: '10px 14px', fontSize: '12px' }}>
+            Save Patient Limits
+          </button>
+        </form>
+      )}
 
       {/* Incoming WebRTC Telehealth Calls Queue */}
       {activeCallRooms && activeCallRooms.length > 0 && (

@@ -649,6 +649,29 @@ async function createApp({ dbFile } = {}) {
     res.json({ success: true, profile });
   });
 
+  app.put('/api/doctor/thresholds', requireDoctor, async (req, res) => {
+    const { ownerId = 'patient@medco.in', thresholds } = req.body || {};
+    if (!thresholds || typeof thresholds !== 'object') {
+      return res.status(400).json({ success: false, error: 'thresholds object is required.' });
+    }
+    const clean = {
+      hrHigh: Number(thresholds.hrHigh) || 110,
+      hrLow: Number(thresholds.hrLow) || 50,
+      sysHigh: Number(thresholds.sysHigh) || 140,
+      diaHigh: Number(thresholds.diaHigh) || 90,
+      spo2Low: Number(thresholds.spo2Low) || 94
+    };
+    const profile = await db.upsertProfile(ownerId, { thresholds: clean });
+    await db.logAudit({
+      actor: req.user.identifier,
+      role: 'doctor',
+      action: 'THRESHOLDS_UPDATED',
+      detail: `Updated ${ownerId} limits to BP ${clean.sysHigh}/${clean.diaHigh}, HR ${clean.hrHigh}`
+    });
+    broadcastEvent('thresholds_updated', { ownerId, thresholds: clean });
+    return res.json({ success: true, profile });
+  });
+
   app.get('/api/prescriptions/adherence', async (req, res) => {
     const ownerId = req.user?.identifier || req.query.ownerId || 'patient@medco.in';
     const adherence = await db.getAdherence(ownerId);
@@ -672,7 +695,7 @@ async function createApp({ dbFile } = {}) {
     if (!profile) {
       return res.status(401).json({ success: false, error: 'Invalid wearable webhook token.' });
     }
-    const { heartRate, systolic, diastolic, spo2, steps, battery, deviceName } = req.body || {};
+    const { heartRate, systolic, diastolic, spo2, steps, battery, sleepHours, hrvMs, deviceName } = req.body || {};
     const existing = await db.getVitals();
     const snapshot = {
       heartRate: Number(heartRate) || existing.latest.heartRate,
@@ -681,6 +704,8 @@ async function createApp({ dbFile } = {}) {
       spo2: Number(spo2) || existing.latest.spo2,
       steps: Number(steps) || existing.latest.steps,
       battery: Number(battery) || 92,
+      sleepHours: sleepHours !== undefined ? Number(sleepHours) : (existing.latest.sleepHours || 7.4),
+      hrvMs: hrvMs !== undefined ? Number(hrvMs) : (existing.latest.hrvMs || 54),
       source: 'webhook',
       deviceName: deviceName || `${profile.name}'s Companion Watch`,
       connected: true,

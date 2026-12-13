@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { exportPrescriptionPDF } from '../utils/pdfPrescription';
 import { downloadAppointmentICS } from '../utils/calendarExport';
+import { computeSevenDaySummary } from '../utils/smartwatchTelemetry';
 
 export default function RecordsRxView({
   prescriptions,
   appointments,
   visitTimeline,
   vitals,
+  vitalsHistory,
   profile,
   adherenceMap,
   refillRequests,
@@ -29,6 +31,7 @@ export default function RecordsRxView({
   const [rescheduleSlot, setRescheduleSlot] = useState('10:00 AM - 10:30 AM');
 
   const todayStr = new Date().toISOString().split('T')[0];
+  const sevenDay = computeSevenDaySummary(vitalsHistory, vitals);
   const hasPendingRefill = (rxId) => refillRequests.some((req) => req.rxId === rxId);
 
   const filteredRx = prescriptions.filter((rx) => {
@@ -75,7 +78,7 @@ export default function RecordsRxView({
           </p>
         </div>
         <div className="medco-surface" style={{ padding: '10px 16px', fontSize: '13px', fontWeight: 600 }}>
-          Attached Telemetry: <strong>{vitals.systolic}/{vitals.diastolic} mmHg</strong> • <strong>{vitals.heartRate} bpm</strong> • SpO2 {vitals.spo2}%
+          Attached Telemetry: <strong>{vitals.systolic}/{vitals.diastolic} mmHg</strong> • <strong>{vitals.heartRate} bpm</strong> • 7-Day Avg: <strong>{sevenDay.avgSys}/{sevenDay.avgDia}</strong>
         </div>
       </div>
 
@@ -235,7 +238,7 @@ export default function RecordsRxView({
                   </div>
 
                   <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                    <button className="medco-btn-primary" style={{ padding: '9px 16px', fontSize: '13px' }} onClick={() => exportPrescriptionPDF(rx, vitals, (msg) => onToast && onToast(msg, 'warning'))}>
+                    <button className="medco-btn-primary" style={{ padding: '9px 16px', fontSize: '13px' }} onClick={() => exportPrescriptionPDF(rx, vitals, (msg) => onToast && onToast(msg, 'warning'), sevenDay)}>
                       Download PDF Rx
                     </button>
                     <button

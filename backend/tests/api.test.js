@@ -214,6 +214,13 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.equal(adhRes.status, 200);
     assert.equal(adhRes.json.adherence['RX-2026-1042-0'], true);
 
+    const threshRes = await requestApp(app, 'PUT', '/api/doctor/thresholds', {
+      headers: { Authorization: `Bearer ${doctorToken}` },
+      body: { ownerId: 'patient@medco.in', thresholds: { sysHigh: 130, diaHigh: 85, hrHigh: 105, spo2Low: 95 } }
+    });
+    assert.equal(threshRes.status, 200);
+    assert.equal(threshRes.json.profile.thresholds.sysHigh, 130);
+
     // 12. Verify persistence across fresh server boot
     const { app: appReloaded } = await createApp({ dbFile });
     const statusRes = await requestApp(appReloaded, 'GET', '/api/doctor/status');

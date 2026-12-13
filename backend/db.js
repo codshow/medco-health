@@ -192,7 +192,14 @@ function createDefaultSeed() {
         bloodGroup: 'O+',
         allergies: ['Sulfa'],
         emergencyContact: '9876543210',
-        webhookToken: 'medco_wk_demo_rahul_2026'
+        webhookToken: 'medco_wk_demo_rahul_2026',
+        thresholds: {
+          hrHigh: 110,
+          hrLow: 50,
+          sysHigh: 140,
+          diaHigh: 90,
+          spo2Low: 94
+        }
       }
     },
     adherenceLogs: {}
@@ -423,7 +430,8 @@ class DatabaseStore {
         bloodGroup: 'O+',
         allergies: [],
         emergencyContact: '',
-        webhookToken: `medco_wk_${Date.now().toString(36)}`
+        webhookToken: `medco_wk_${Date.now().toString(36)}`,
+        thresholds: { hrHigh: 110, hrLow: 50, sysHigh: 140, diaHigh: 90, spo2Low: 94 }
       };
       this.persistJson();
     }

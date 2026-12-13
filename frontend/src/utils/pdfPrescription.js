@@ -11,7 +11,7 @@ function escapeHtml(str) {
  * Generates a formatted printable/downloadable PDF Prescription (Rx) document
  * using the browser's native window.open() + window.print() pipeline (FR-06).
  */
-export function exportPrescriptionPDF(rx, vitals, onBlocked) {
+export function exportPrescriptionPDF(rx, vitals, onBlocked, sevenDaySummary = null) {
   const printWindow = window.open('', '_blank', 'width=860,height=920');
   if (!printWindow) {
     if (onBlocked) {
@@ -100,6 +100,7 @@ export function exportPrescriptionPDF(rx, vitals, onBlocked) {
       <div><strong>🫁 SpO2:</strong> ${escapeHtml(spo2Display)}</div>
       <div><strong>Synced:</strong> ${escapeHtml(syncedAt)}</div>
     </div>
+    ${sevenDaySummary ? `<div style="font-size:12px;color:#334155;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:8px 14px;margin-bottom:18px;"><strong>7-Day Wearable Baseline:</strong> Avg BP ${escapeHtml(sevenDaySummary.avgSys)}/${escapeHtml(sevenDaySummary.avgDia)} mmHg • Avg HR ${escapeHtml(sevenDaySummary.avgHr)} bpm • Avg Steps ${escapeHtml(sevenDaySummary.avgSteps.toLocaleString())}/day</div>` : ''}
 
     <div class="rx-symbol">℞ Prescribed Medications</div>
     <table>

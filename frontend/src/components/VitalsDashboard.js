@@ -1,5 +1,10 @@
 import React, { useEffect, useRef } from 'react';
-import { computeWearableInsights, evaluateVitalsAlert, exportVitalsCSV } from '../utils/smartwatchTelemetry';
+import {
+  computeSevenDaySummary,
+  computeWearableInsights,
+  evaluateVitalsAlert,
+  exportVitalsCSV
+} from '../utils/smartwatchTelemetry';
 
 function EcgWaveformCanvas({ heartRate, isAbnormal }) {
   const canvasRef = useRef(null);
@@ -160,6 +165,10 @@ export default function VitalsDashboard({
   watchStatus,
   spikeMode,
   walkingSim,
+  consecutiveAlerts = 0,
+  customThresholds,
+  prescriptions = [],
+  adherenceMap = {},
   webhookToken,
   lanIp,
   onConnectBLE,
@@ -171,15 +180,28 @@ export default function VitalsDashboard({
   onDismissWatchError,
   onPingWatch,
   onSaveClinicalSnapshot,
+  onToggleDose,
   onTestWebhook,
   onNavigate,
   onBookDepartment,
   onTriggerSOS,
   onToast
 }) {
-  const alertInfo = evaluateVitalsAlert(vitals);
+  const alertInfo = evaluateVitalsAlert(vitals, customThresholds);
   const insights = computeWearableInsights(vitals);
+  const sevenDay = computeSevenDaySummary(vitalsHistory, vitals);
   const lastSyncStr = vitals?.timestamp ? new Date(vitals.timestamp).toLocaleTimeString() : 'Not synced yet';
+  const escalated = consecutiveAlerts >= 3;
+
+  const pendingDoses = [];
+  prescriptions.forEach((rx) => {
+    (rx.medications || []).forEach((med, idx) => {
+      const doseKey = `${rx.rxId}-${idx}`;
+      if (!adherenceMap[doseKey]) {
+        pendingDoses.push({ doseKey, rxId: rx.rxId, name: med.name, schedule: med.schedule });
+      }
+    });
+  });
 
   const handleExportCSV = () => {
     exportVitalsCSV(vitalsHistory);
@@ -273,15 +295,17 @@ export default function VitalsDashboard({
         </div>
       )}
 
-      {/* FR-03 Abnormal Vitals Triage Alert */}
+      {/* FR-03 Abnormal Vitals Triage & Consecutive Escalation Guard */}
       {alertInfo.isAbnormal && (
-        <div style={{ background: 'var(--bg-red-soft)', border: '2px solid #ef4444', borderRadius: '16px', padding: '18px 22px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
+        <div style={{ background: 'var(--bg-red-soft)', border: `2px solid ${escalated ? '#b91c1c' : '#ef4444'}`, borderRadius: '16px', padding: '18px 22px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
           <div>
             <div style={{ fontWeight: 800, fontSize: '16px', color: '#ef4444', marginBottom: '4px' }}>
-              ⚠️ Abnormal Smartwatch Telemetry Alert ({alertInfo.severity.toUpperCase()})
+              {escalated
+                ? `🚨 ESCALATED ALERT (${consecutiveAlerts} Consecutive Readings Above Threshold)`
+                : `⚠️ Watchdog Alert (${consecutiveAlerts || 1}/3 before clinical escalation)`}
             </div>
             <div style={{ fontSize: '14px', color: 'var(--text-primary)' }}>
-              {alertInfo.reasons.join(' • ')}. Immediate consultation with a <strong>{alertInfo.recommendedDept}</strong> specialist is recommended.
+              {alertInfo.reasons.join(' • ')}. {escalated ? `Priority consultation with a ${alertInfo.recommendedDept} specialist is strongly recommended.` : `Monitoring next readings against your doctor limits (${customThresholds?.sysHigh || 140}/${customThresholds?.diaHigh || 90} mmHg, ${customThresholds?.hrHigh || 110} bpm).`}
             </div>
           </div>
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
@@ -291,6 +315,29 @@ export default function VitalsDashboard({
             <button className="medco-btn-secondary" onClick={() => onNavigate('ai-assistant')}>
               Ask Personal Nurse AI
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Watch-Triggered Medication Dose Nudges */}
+      {watchStatus.connected && pendingDoses.length > 0 && (
+        <div className="medco-surface" style={{ padding: '14px 20px', marginBottom: '22px', background: 'var(--bg-amber-soft)', borderColor: '#f59e0b' }}>
+          <div style={{ fontWeight: 700, fontSize: '14px', color: 'var(--text-heading)', marginBottom: '8px' }}>
+            💊 Watch-Synced Medication Reminder ({pendingDoses.length} due today)
+          </div>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            {pendingDoses.slice(0, 3).map((d) => (
+              <div key={d.doseKey} style={{ background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '8px 12px', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '12.5px' }}>
+                <div>
+                  <strong>{d.name}</strong> <span style={{ color: 'var(--text-muted)' }}>({d.schedule})</span>
+                </div>
+                {onToggleDose && (
+                  <button className="medco-btn-primary" style={{ padding: '4px 10px', fontSize: '11px', borderRadius: '6px' }} onClick={() => onToggleDose(d.doseKey, true)}>
+                    Mark Taken
+                  </button>
+                )}
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -379,13 +426,52 @@ export default function VitalsDashboard({
       {/* Live PQRST ECG Waveform */}
       <EcgWaveformCanvas heartRate={vitals.heartRate} isAbnormal={alertInfo.isAbnormal} />
 
-      {/* Live Telemetry Trend Charts */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px', marginBottom: '24px' }}>
+      {/* Live Telemetry Trend Charts + Sleep/HRV Recovery + 7-Day Trend Comparison */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '20px', marginBottom: '24px' }}>
         <div className="medco-surface" style={{ padding: '20px' }}>
           <TrendSparkline history={vitalsHistory} field="heartRate" color="#ef4444" label="Heart Rate Trend" unit="bpm" />
         </div>
         <div className="medco-surface" style={{ padding: '20px' }}>
           <TrendSparkline history={vitalsHistory} field="systolic" color="#10b981" label="Systolic BP Trend" unit="mmHg" />
+        </div>
+        <div className="medco-surface" style={{ padding: '20px' }}>
+          <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '6px' }}>
+            Sleep &amp; HRV Recovery Score
+          </div>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px' }}>
+            <span style={{ fontSize: '34px', fontWeight: 800, color: 'var(--bg-accent)' }}>{insights.recoveryScore}/100</span>
+            <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-heading)' }}>{insights.recoveryLabel}</span>
+          </div>
+          <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginTop: '8px' }}>
+            😴 Sleep: <strong>{insights.sleepHours} hrs</strong> • ❤️‍🔥 HRV: <strong>{insights.hrvMs} ms</strong>
+          </div>
+        </div>
+      </div>
+
+      {/* 7-Day Comparative Trend Analytics */}
+      <div className="medco-surface" style={{ padding: '20px 22px', marginBottom: '24px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
+          <div style={{ fontWeight: 700, fontSize: '15px', color: 'var(--text-heading)' }}>
+            📈 7-Day Comparative Wearable Analytics
+          </div>
+          <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
+            7-Day Avg: <strong>{sevenDay.avgSys}/{sevenDay.avgDia} mmHg</strong> • <strong>{sevenDay.avgHr} bpm</strong> • <strong>{sevenDay.avgSteps.toLocaleString()} steps/day</strong>
+          </div>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '10px', alignItems: 'end' }}>
+          {sevenDay.series.map((d) => {
+            const pct = Math.min(100, Math.round((d.systolic / 170) * 100));
+            return (
+              <div key={d.day} style={{ textAlign: 'center', fontSize: '11px' }}>
+                <div style={{ fontWeight: 700, color: 'var(--text-heading)', marginBottom: '4px' }}>{d.systolic}/{d.diastolic}</div>
+                <div style={{ height: '64px', background: 'var(--bg-subtle)', borderRadius: '8px', display: 'flex', alignItems: 'flex-end', overflow: 'hidden', padding: '2px' }}>
+                  <div style={{ width: '100%', height: `${pct}%`, background: d.systolic > (customThresholds?.sysHigh || 140) ? '#ef4444' : 'var(--bg-accent)', borderRadius: '6px' }} />
+                </div>
+                <div style={{ marginTop: '6px', color: 'var(--text-muted)', fontWeight: 600 }}>{d.day}</div>
+                <div style={{ color: 'var(--text-secondary)' }}>{d.heartRate} bpm</div>
+              </div>
+            );
+          })}
         </div>
       </div>
 

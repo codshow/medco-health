@@ -28,10 +28,12 @@ import {
   ConfirmationView
 } from './components/BookingViews';
 import {
+  computeWearableInsights,
   connectSmartwatchBLE,
   evaluateVitalsAlert,
   generateSimulatedTelemetry,
-  pingSmartwatchBLE
+  pingSmartwatchBLE,
+  playClinicalAlertChime
 } from './utils/smartwatchTelemetry';
 import {
   analyzeSymptomsLocally,
@@ -85,7 +87,8 @@ function App() {
     bloodGroup: 'O+',
     allergies: ['Sulfa'],
     emergencyContact: '9876543210',
-    webhookToken: 'medco_wk_demo_rahul_2026'
+    webhookToken: 'medco_wk_demo_rahul_2026',
+    thresholds: { hrHigh: 110, hrLow: 50, sysHigh: 140, diaHigh: 90, spo2Low: 94 }
   });
   const [adherenceMap, setAdherenceMap] = usePersistedState('medco_adherence', {});
 
@@ -137,6 +140,7 @@ function App() {
   });
   const [spikeMode, setSpikeMode] = useState(false);
   const [walkingSim, setWalkingSim] = useState(false);
+  const [consecutiveAlerts, setConsecutiveAlerts] = useState(0);
   const bleDeviceRef = useRef(null);
 
   // Doctor Portal & Clinical Records State
@@ -368,11 +372,36 @@ function App() {
         // Ignore
       }
     });
+    evtSource.addEventListener('thresholds_updated', (e) => {
+      try {
+        const { thresholds } = JSON.parse(e.data);
+        if (thresholds) setProfile((prev) => ({ ...prev, thresholds }));
+      } catch (err) {
+        // Ignore
+      }
+    });
 
     return () => {
       evtSource.close();
     };
-  }, [setDoctorAvailable, setRefillRequests, setPrescriptions]);
+  }, [setDoctorAvailable, setRefillRequests, setPrescriptions, setProfile]);
+
+  // Consecutive Anomaly Escalation Watchdog (3+ consecutive spikes -> escalate + chime)
+  useEffect(() => {
+    const check = evaluateVitalsAlert(vitals, profile?.thresholds);
+    if (check.isAbnormal) {
+      setConsecutiveAlerts((prev) => {
+        const nextCount = prev + 1;
+        if (nextCount === 3) {
+          playClinicalAlertChime();
+          addToast('ESCALATED: 3 consecutive abnormal smartwatch readings detected!', 'error');
+        }
+        return nextCount;
+      });
+    } else {
+      setConsecutiveAlerts(0);
+    }
+  }, [vitals, profile?.thresholds, addToast]);
 
   // Live Smartwatch Telemetry Simulation Stream (fallback / demo mode)
   useEffect(() => {
@@ -839,6 +868,21 @@ function App() {
     addToast('Clinical profile & allergies saved.', 'success');
   };
 
+  const handleUpdateThresholds = async (newThresholds) => {
+    setProfile((prev) => ({ ...prev, thresholds: newThresholds }));
+    try {
+      await fetch(`${API_BASE}/api/doctor/thresholds`, {
+        method: 'PUT',
+        headers: docHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({ ownerId: profile?.ownerId || 'patient@medco.in', thresholds: newThresholds })
+      });
+    } catch (err) {
+      // Local saved
+    }
+    addToast(`Personalized thresholds updated (BP ${newThresholds.sysHigh}/${newThresholds.diaHigh} mmHg, HR ${newThresholds.hrHigh} bpm).`, 'success');
+  };
+
   const handleToggleDose = async (doseKey, taken) => {
     setAdherenceMap((prev) => ({ ...prev, [doseKey]: taken }));
     try {
@@ -1220,7 +1264,8 @@ function App() {
     setModalType(null);
   };
 
-  const heroAlert = evaluateVitalsAlert(vitals);
+  const heroAlert = evaluateVitalsAlert(vitals, profile?.thresholds);
+  const heroInsights = computeWearableInsights(vitals);
   const pendingAlertsCount =
     refillRequests.filter((r) => r.status === 'Pending').length +
     activeCallRooms.length +
@@ -1387,8 +1432,8 @@ function App() {
                   <div style={{ fontSize: '22px', fontWeight: 700, marginTop: '4px' }}>{vitals.spo2}% SpO2</div>
                 </div>
                 <div className="medco-console-metric">
-                  <div style={{ fontSize: '11px', color: '#94a3b8' }}>Daily Activity</div>
-                  <div style={{ fontSize: '22px', fontWeight: 700, marginTop: '4px' }}>{vitals.steps.toLocaleString()} steps</div>
+                  <div style={{ fontSize: '11px', color: '#94a3b8' }}>Readiness &amp; Activity</div>
+                  <div style={{ fontSize: '20px', fontWeight: 700, marginTop: '4px' }}>{heroInsights.recoveryScore}/100 • {vitals.steps.toLocaleString()} steps</div>
                 </div>
               </div>
 
@@ -1423,6 +1468,10 @@ function App() {
           watchStatus={watchStatus}
           spikeMode={spikeMode}
           walkingSim={walkingSim}
+          consecutiveAlerts={consecutiveAlerts}
+          customThresholds={profile?.thresholds}
+          prescriptions={prescriptions}
+          adherenceMap={adherenceMap}
           webhookToken={profile?.webhookToken}
           lanIp={lanIp}
           onConnectBLE={() => handleConnectBLE(false)}
@@ -1434,6 +1483,10 @@ function App() {
           onDismissWatchError={() => setWatchStatus((prev) => ({ ...prev, error: null }))}
           onPingWatch={handlePingWatch}
           onSaveClinicalSnapshot={handleSaveClinicalSnapshot}
+          onToggleDose={(doseKey, taken) => {
+            handleToggleDose(doseKey, taken);
+            addToast('Medication dose logged from Watch dashboard.', 'success');
+          }}
           onTestWebhook={handleTestWebhookPush}
           onNavigate={navigateTo}
           onBookDepartment={(dept) => openAppointmentModal(dept)}
@@ -1471,6 +1524,7 @@ function App() {
           appointments={appointments}
           visitTimeline={visitTimeline}
           vitals={vitals}
+          vitalsHistory={vitalsHistory}
           profile={profile}
           adherenceMap={adherenceMap}
           refillRequests={refillRequests}
@@ -1540,12 +1594,15 @@ function App() {
           appointments={appointments}
           activeCallRooms={activeCallRooms}
           patientAllergies={profile?.allergies}
+          customThresholds={profile?.thresholds}
+          consecutiveAlerts={consecutiveAlerts}
           vitals={vitals}
           watchStatus={watchStatus}
           refillRequests={refillRequests}
           onResolveRefill={handleResolveRefill}
           onJoinVideoCall={(room) => setActiveVideoSession({ ...room, role: 'doctor', doctorName: doctorAuth?.name || 'Dr. Sharma' })}
           onCompleteAppointment={handleCompleteAppointment}
+          onUpdateThresholds={handleUpdateThresholds}
           onOpenAddPatient={() => {
             setEditingPatientId(null);
             setNewPatient({ name: '', age: '', gender: 'Male', issue: '', currentIssue: '', history: '' });

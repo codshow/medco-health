@@ -2,6 +2,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import App from './App';
 import {
   buildVitalsCSV,
+  computeSevenDaySummary,
   computeWearableInsights,
   evaluateVitalsAlert,
   generateSimulatedTelemetry,
@@ -153,10 +154,18 @@ test('keeps steps locked at rest in simulation and computes wearable clinical in
   const walkingNext = generateSimulatedTelemetry(base, false, true);
   expect(walkingNext.steps).toBeGreaterThan(4280);
 
-  const insights = computeWearableInsights({ heartRate: 74, systolic: 120, diastolic: 78, steps: 4000 });
+  const insights = computeWearableInsights({ heartRate: 74, systolic: 120, diastolic: 78, steps: 4000, sleepHours: 8, hrvMs: 65 });
   expect(insights.mapMmHg).toBe(92);
   expect(insights.pulsePressure).toBe(42);
   expect(insights.caloriesKcal).toBe(160);
   expect(insights.distanceKm).toBe(3);
   expect(insights.stepGoalPct).toBe(50);
+  expect(insights.recoveryScore).toBe(100);
+
+  const customAlert = evaluateVitalsAlert({ heartRate: 106, systolic: 134, diastolic: 86, spo2: 97 }, { sysHigh: 130, diaHigh: 85, hrHigh: 105 });
+  expect(customAlert.isAbnormal).toBe(true);
+
+  const sevenDay = computeSevenDaySummary([], { heartRate: 72, systolic: 120, diastolic: 78, steps: 5000 });
+  expect(sevenDay.series).toHaveLength(7);
+  expect(sevenDay.avgSys).toBeGreaterThan(100);
 });
