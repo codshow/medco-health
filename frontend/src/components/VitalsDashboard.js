@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { evaluateVitalsAlert, exportVitalsCSV } from '../utils/smartwatchTelemetry';
+import { computeWearableInsights, evaluateVitalsAlert, exportVitalsCSV } from '../utils/smartwatchTelemetry';
 
 function EcgWaveformCanvas({ heartRate, isAbnormal }) {
   const canvasRef = useRef(null);
@@ -159,14 +159,18 @@ export default function VitalsDashboard({
   vitalsHistory,
   watchStatus,
   spikeMode,
+  walkingSim,
   webhookToken,
   lanIp,
   onConnectBLE,
   onScanAllBLE,
   onToggleSimulation,
+  onToggleWalking,
   onToggleSpike,
   onDisconnectWatch,
   onDismissWatchError,
+  onPingWatch,
+  onSaveClinicalSnapshot,
   onTestWebhook,
   onNavigate,
   onBookDepartment,
@@ -174,6 +178,7 @@ export default function VitalsDashboard({
   onToast
 }) {
   const alertInfo = evaluateVitalsAlert(vitals);
+  const insights = computeWearableInsights(vitals);
   const lastSyncStr = vitals?.timestamp ? new Date(vitals.timestamp).toLocaleTimeString() : 'Not synced yet';
 
   const handleExportCSV = () => {
@@ -213,6 +218,11 @@ export default function VitalsDashboard({
           <button className="medco-btn-secondary" onClick={onToggleSimulation}>
             {watchStatus.simulating ? '⏸ Pause Live Watch Sync' : '⚡ Start Live Watch Sync'}
           </button>
+          {watchStatus.simulating && watchStatus.source === 'simulation' && onToggleWalking && (
+            <button className="medco-btn-secondary" onClick={onToggleWalking}>
+              {walkingSim ? '🪑 Set Resting (Steps Locked)' : '🏃 Simulate Walking'}
+            </button>
+          )}
           <button
             className="medco-btn-secondary"
             style={{ borderColor: spikeMode ? '#ef4444' : 'var(--border-color)', color: spikeMode ? '#ef4444' : 'var(--text-primary)' }}
@@ -285,6 +295,30 @@ export default function VitalsDashboard({
         </div>
       )}
 
+      {/* Connected Watch Clinical Controls (Available Whenever Paired / Active) */}
+      {watchStatus.connected && (
+        <div className="medco-surface" style={{ padding: '14px 20px', marginBottom: '22px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', background: 'var(--bg-emerald-soft)', borderColor: 'rgba(13, 148, 136, 0.3)' }}>
+          <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-heading)' }}>
+            ⌚ Paired Watch Controls ({watchStatus.deviceName}):
+            <span style={{ fontWeight: 500, color: 'var(--text-secondary)', marginLeft: '8px' }}>
+              HR Zone: <strong style={{ color: insights.hrZone.color }}>{insights.hrZone.label}</strong> • MAP: <strong>{insights.mapMmHg} mmHg</strong> • Pulse Pressure: <strong>{insights.pulsePressure} mmHg</strong>
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            {onSaveClinicalSnapshot && (
+              <button className="medco-btn-primary" style={{ padding: '7px 14px', fontSize: '12px' }} onClick={onSaveClinicalSnapshot}>
+                Save Clinical Snapshot to Records
+              </button>
+            )}
+            {onPingWatch && (
+              <button className="medco-btn-secondary" style={{ padding: '7px 14px', fontSize: '12px' }} onClick={onPingWatch}>
+                Find / Ping Watch
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* 3D Perspective Telemetry Pods */}
       <div className="vitals-3d-scene">
         <div className={`vitals-3d-pod ${vitals.heartRate > 110 || vitals.heartRate < 50 ? 'pod-alert' : ''}`}>
@@ -298,8 +332,8 @@ export default function VitalsDashboard({
             <div style={{ fontSize: '44px', fontWeight: 800, color: 'var(--text-heading)', lineHeight: 1.1 }}>
               {vitals.heartRate} <span style={{ fontSize: '18px', fontWeight: 600, color: 'var(--text-muted)' }}>bpm</span>
             </div>
-            <div style={{ marginTop: '14px', fontSize: '13px', fontWeight: 600, color: vitals.heartRate > 110 ? '#ef4444' : '#10b981' }}>
-              {vitals.heartRate > 110 ? '⚠️ Tachycardia threshold exceeded (>110 bpm)' : '● Normal Sinus Rhythm (60–100 bpm)'}
+            <div style={{ marginTop: '14px', fontSize: '13px', fontWeight: 600, color: insights.hrZone.color }}>
+              {vitals.heartRate > 110 ? '⚠️ Tachycardia threshold exceeded (>110 bpm)' : `● Zone: ${insights.hrZone.label}`}
             </div>
           </div>
         </div>
@@ -316,7 +350,7 @@ export default function VitalsDashboard({
               {vitals.systolic}/{vitals.diastolic} <span style={{ fontSize: '17px', fontWeight: 600, color: 'var(--text-muted)' }}>mmHg</span>
             </div>
             <div style={{ marginTop: '14px', fontSize: '13px', fontWeight: 600, color: vitals.systolic > 140 || vitals.diastolic > 90 ? '#ef4444' : '#10b981' }}>
-              {vitals.systolic > 140 || vitals.diastolic > 90 ? '⚠️ Hypertension Alert (>140/90 mmHg)' : '● Optimal Arterial Pressure'}
+              {vitals.systolic > 140 || vitals.diastolic > 90 ? '⚠️ Hypertension Alert (>140/90 mmHg)' : `● MAP ${insights.mapMmHg} mmHg • PP ${insights.pulsePressure}`}
             </div>
           </div>
         </div>
@@ -332,8 +366,11 @@ export default function VitalsDashboard({
             <div style={{ fontSize: '42px', fontWeight: 800, color: 'var(--text-heading)', lineHeight: 1.1 }}>
               {vitals.spo2}% <span style={{ fontSize: '16px', fontWeight: 600, color: 'var(--text-muted)' }}>SpO2</span>
             </div>
-            <div style={{ marginTop: '14px', fontSize: '13px', color: 'var(--text-secondary)', fontWeight: 600 }}>
-              👟 {vitals.steps.toLocaleString()} steps today • {vitals.spo2 < 94 ? '⚠️ Low Oxygen' : '✅ Healthy Oxygenation'}
+            <div style={{ marginTop: '12px', fontSize: '13px', color: 'var(--text-secondary)', fontWeight: 600 }}>
+              👟 {vitals.steps.toLocaleString()} steps ({insights.distanceKm} km • {insights.caloriesKcal} kcal)
+            </div>
+            <div style={{ marginTop: '8px', height: '6px', borderRadius: '9999px', background: 'var(--bg-muted)', overflow: 'hidden' }} title={`Daily Goal: ${insights.stepGoal.toLocaleString()} steps (${insights.stepGoalPct}%)`}>
+              <div style={{ width: `${insights.stepGoalPct}%`, height: '100%', background: 'var(--bg-accent)' }} />
             </div>
           </div>
         </div>

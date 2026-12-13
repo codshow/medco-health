@@ -30,7 +30,8 @@ import {
 import {
   connectSmartwatchBLE,
   evaluateVitalsAlert,
-  generateSimulatedTelemetry
+  generateSimulatedTelemetry,
+  pingSmartwatchBLE
 } from './utils/smartwatchTelemetry';
 import {
   analyzeSymptomsLocally,
@@ -135,6 +136,7 @@ function App() {
     error: null
   });
   const [spikeMode, setSpikeMode] = useState(false);
+  const [walkingSim, setWalkingSim] = useState(false);
   const bleDeviceRef = useRef(null);
 
   // Doctor Portal & Clinical Records State
@@ -379,7 +381,7 @@ function App() {
     setWatchStatus((prev) => ({ ...prev, connected: true, disconnectedNotice: false }));
     const interval = setInterval(() => {
       setVitals((prev) => {
-        const next = generateSimulatedTelemetry(prev, spikeMode);
+        const next = generateSimulatedTelemetry(prev, spikeMode, walkingSim);
         setVitalsHistory((hist) => [...hist.slice(-29), next]);
         fetch(`${API_BASE}/api/vitals/sync`, {
           method: 'POST',
@@ -395,7 +397,7 @@ function App() {
     }, 2500);
 
     return () => clearInterval(interval);
-  }, [watchStatus.simulating, watchStatus.source, watchStatus.deviceName, spikeMode]);
+  }, [watchStatus.simulating, watchStatus.source, watchStatus.deviceName, spikeMode, walkingSim]);
 
   const featuresList = [
     { icon: <WatchIcon size={22} />, title: 'Vitals monitoring', desc: 'Pair BLE smartwatches (0x180D / 0x1810) or push live health webhooks to 3D pods and Lead II ECG.' },
@@ -539,6 +541,39 @@ function App() {
       error: null
     }));
     addToast('Smartwatch disconnected. Last valid vitals retained.', 'warning');
+  };
+
+  const handlePingWatch = async () => {
+    try {
+      await pingSmartwatchBLE(bleDeviceRef.current);
+      addToast(`Vibration alert sent to ${watchStatus.deviceName}.`, 'success');
+    } catch (err) {
+      addToast(
+        watchStatus.source === 'ble'
+          ? 'This BLE watch did not expose Immediate Alert (0x1802); use Da Fit Find Device on your phone.'
+          : 'Pair a physical watch via BLE to send hardware vibration pings.',
+        'warning'
+      );
+    }
+  };
+
+  const handleSaveClinicalSnapshot = () => {
+    const entry = {
+      id: Date.now(),
+      date: new Date().toLocaleString('en-IN'),
+      doctor: 'Smartwatch Telemetry Log',
+      department: 'Cardiology / Vitals',
+      mode: watchStatus.deviceName,
+      summary: `Saved Snapshot — BP ${vitals.systolic}/${vitals.diastolic} mmHg, HR ${vitals.heartRate} bpm, SpO2 ${vitals.spo2}%, ${vitals.steps.toLocaleString()} steps`,
+      status: evaluateVitalsAlert(vitals).isAbnormal ? 'Flagged' : 'Recorded'
+    };
+    setVisitTimeline((prev) => [entry, ...prev]);
+    fetch(`${API_BASE}/api/vitals/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...vitals, connected: watchStatus.connected, deviceName: watchStatus.deviceName })
+    }).catch(() => {});
+    addToast('Smartwatch snapshot saved to My Records & Timeline.', 'success');
   };
 
   const handleTestWebhookPush = async () => {
@@ -1387,14 +1422,18 @@ function App() {
           vitalsHistory={vitalsHistory}
           watchStatus={watchStatus}
           spikeMode={spikeMode}
+          walkingSim={walkingSim}
           webhookToken={profile?.webhookToken}
           lanIp={lanIp}
           onConnectBLE={() => handleConnectBLE(false)}
           onScanAllBLE={() => handleConnectBLE(true)}
           onToggleSimulation={handleToggleSimulation}
+          onToggleWalking={() => setWalkingSim((w) => !w)}
           onToggleSpike={() => setSpikeMode((prev) => !prev)}
           onDisconnectWatch={handleDisconnectWatch}
           onDismissWatchError={() => setWatchStatus((prev) => ({ ...prev, error: null }))}
+          onPingWatch={handlePingWatch}
+          onSaveClinicalSnapshot={handleSaveClinicalSnapshot}
           onTestWebhook={handleTestWebhookPush}
           onNavigate={navigateTo}
           onBookDepartment={(dept) => openAppointmentModal(dept)}

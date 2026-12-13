@@ -11,6 +11,8 @@ export const BLE_SERVICES = {
   BLOOD_PRESSURE_MEASUREMENT: 0x2a35,
   BATTERY: 0x180f,
   BATTERY_LEVEL: 0x2a19,
+  IMMEDIATE_ALERT: 0x1802,
+  ALERT_LEVEL: 0x2a06,
   DA_FIT_SERVICE: '0000feea-0000-1000-8000-00805f9b34fb',
   DA_FIT_ALT_SERVICE: '0000fee9-0000-1000-8000-00805f9b34fb',
   DA_FIT_NOTIFY_CHAR: '0000fee3-0000-1000-8000-00805f9b34fb'
@@ -105,10 +107,44 @@ export function evaluateVitalsAlert(vitals) {
 }
 
 /**
- * Generates a realistic next telemetry reading for Live Watch Simulation mode.
+ * Computes clinical cardiovascular metrics & activity insights from smartwatch telemetry.
  */
-export function generateSimulatedTelemetry(prevVitals, spikeMode = false) {
+export function computeWearableInsights(vitals) {
+  const hr = Number(vitals?.heartRate) || 72;
+  const sys = Number(vitals?.systolic) || 120;
+  const dia = Number(vitals?.diastolic) || 78;
+  const steps = Number(vitals?.steps) || 0;
+
+  let hrZone = { label: 'Normal Sinus', color: '#10b981' };
+  if (hr < 60) hrZone = { label: 'Resting / Bradycardic', color: '#0ea5e9' };
+  else if (hr > 125) hrZone = { label: 'Peak / High Strain', color: '#ef4444' };
+  else if (hr > 100) hrZone = { label: 'Cardio / Elevated', color: '#f59e0b' };
+
+  const mapMmHg = Math.round((sys + 2 * dia) / 3);
+  const pulsePressure = Math.max(0, sys - dia);
+  const caloriesKcal = Math.round(steps * 0.04);
+  const distanceKm = Number((steps * 0.00075).toFixed(2));
+  const stepGoal = 8000;
+  const stepGoalPct = Math.min(100, Math.round((steps / stepGoal) * 100));
+
+  return {
+    hrZone,
+    mapMmHg,
+    pulsePressure,
+    caloriesKcal,
+    distanceKm,
+    stepGoal,
+    stepGoalPct
+  };
+}
+
+/**
+ * Generates a realistic next telemetry reading for Live Watch Simulation mode.
+ * Steps remain stationary at rest unless walkingSim is explicitly enabled.
+ */
+export function generateSimulatedTelemetry(prevVitals, spikeMode = false, walkingSim = false) {
   const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
+  const stepIncrement = walkingSim ? Math.floor(Math.random() * 4 + 2) : 0;
 
   if (spikeMode) {
     return {
@@ -117,7 +153,7 @@ export function generateSimulatedTelemetry(prevVitals, spikeMode = false) {
       systolic: clamp((prevVitals.systolic > 142 ? prevVitals.systolic : 148) + Math.floor(Math.random() * 7 - 3), 144, 162),
       diastolic: clamp((prevVitals.diastolic > 92 ? prevVitals.diastolic : 94) + Math.floor(Math.random() * 5 - 2), 91, 104),
       spo2: clamp(95 + Math.floor(Math.random() * 3 - 1), 93, 98),
-      steps: prevVitals.steps + Math.floor(Math.random() * 6),
+      steps: prevVitals.steps + stepIncrement,
       timestamp: new Date().toISOString()
     };
   }
@@ -128,7 +164,7 @@ export function generateSimulatedTelemetry(prevVitals, spikeMode = false) {
     systolic: clamp(prevVitals.systolic + Math.floor(Math.random() * 5 - 2), 114, 128),
     diastolic: clamp(prevVitals.diastolic + Math.floor(Math.random() * 3 - 1), 72, 84),
     spo2: clamp(prevVitals.spo2 + Math.floor(Math.random() * 3 - 1), 96, 99),
-    steps: prevVitals.steps + Math.floor(Math.random() * 9 + 1),
+    steps: prevVitals.steps + stepIncrement,
     timestamp: new Date().toISOString()
   };
 }
@@ -149,6 +185,7 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
     'blood_pressure',
     'battery_service',
     'device_information',
+    BLE_SERVICES.IMMEDIATE_ALERT,
     BLE_SERVICES.DA_FIT_SERVICE,
     BLE_SERVICES.DA_FIT_ALT_SERVICE
   ];
@@ -260,10 +297,24 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
 
   return {
     device,
+    server,
     deviceName: device.name || 'BLE Smartwatch',
     battery,
     subscribedAny
   };
+}
+
+/**
+ * Attempts to ping/vibrate a paired BLE smartwatch using standard Immediate Alert (0x1802 / 0x2A06).
+ */
+export async function pingSmartwatchBLE(device) {
+  if (!device || !device.gatt || !device.gatt.connected) {
+    throw new Error('No active BLE watch connection. Pair your smartwatch via BLE first.');
+  }
+  const alertService = await device.gatt.getPrimaryService(BLE_SERVICES.IMMEDIATE_ALERT);
+  const alertChar = await alertService.getCharacteristic(BLE_SERVICES.ALERT_LEVEL);
+  await alertChar.writeValueWithoutResponse(new Uint8Array([0x02]));
+  return true;
 }
 
 /**

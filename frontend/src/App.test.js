@@ -2,7 +2,9 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import App from './App';
 import {
   buildVitalsCSV,
+  computeWearableInsights,
   evaluateVitalsAlert,
+  generateSimulatedTelemetry,
   parseHeartRatePacket,
   parseBloodPressurePacket
 } from './utils/smartwatchTelemetry';
@@ -141,4 +143,20 @@ test('Allergy Guard blocks Desprin when patient has Aspirin allergy', () => {
   );
   expect(result.structured.basicOtc).toContain('ALLERGY GUARD');
   expect(result.structured.basicOtc).toContain('Avoid Desprin/Aspirin');
+});
+
+test('keeps steps locked at rest in simulation and computes wearable clinical insights', () => {
+  const base = { heartRate: 74, systolic: 120, diastolic: 78, spo2: 98, steps: 4280 };
+  const restingNext = generateSimulatedTelemetry(base, false, false);
+  expect(restingNext.steps).toBe(4280);
+
+  const walkingNext = generateSimulatedTelemetry(base, false, true);
+  expect(walkingNext.steps).toBeGreaterThan(4280);
+
+  const insights = computeWearableInsights({ heartRate: 74, systolic: 120, diastolic: 78, steps: 4000 });
+  expect(insights.mapMmHg).toBe(92);
+  expect(insights.pulsePressure).toBe(42);
+  expect(insights.caloriesKcal).toBe(160);
+  expect(insights.distanceKm).toBe(3);
+  expect(insights.stepGoalPct).toBe(50);
 });
