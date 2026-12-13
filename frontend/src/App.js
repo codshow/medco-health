@@ -75,6 +75,7 @@ function App() {
   const [consentAccepted, setConsentAccepted] = usePersistedState('medco_privacy_consent', false);
   const [userSession, setUserSession] = usePersistedState('medco_user_session', null);
   const [backendOnline, setBackendOnline] = useState(false);
+  const [lanIp, setLanIp] = useState('127.0.0.1');
 
   // Patient Clinical Profile, Allergies & Medication Adherence
   const [profile, setProfile] = usePersistedState('medco_profile', {
@@ -262,7 +263,13 @@ function App() {
     else setGreeting('Good Evening');
 
     fetch(`${API_BASE}/api/health`)
-      .then((res) => { if (active) setBackendOnline(Boolean(res.ok)); })
+      .then((res) => res.json().then((d) => ({ ok: res.ok, d })))
+      .then(({ ok, d }) => {
+        if (active) {
+          setBackendOnline(Boolean(ok));
+          if (d?.lanIp) setLanIp(d.lanIp);
+        }
+      })
       .catch(() => { if (active) setBackendOnline(false); });
 
     fetch(`${API_BASE}/api/prescriptions`)
@@ -457,10 +464,11 @@ function App() {
   };
 
   // Smartwatch Actions
-  const handleConnectBLE = async () => {
+  const handleConnectBLE = async (scanAllDevices = false) => {
     setWatchStatus((prev) => ({ ...prev, error: null }));
     try {
       const result = await connectSmartwatchBLE({
+        scanAllDevices,
         onVitalsUpdate: (partial) => {
           setVitals((prev) => {
             const next = {
@@ -1380,7 +1388,9 @@ function App() {
           watchStatus={watchStatus}
           spikeMode={spikeMode}
           webhookToken={profile?.webhookToken}
-          onConnectBLE={handleConnectBLE}
+          lanIp={lanIp}
+          onConnectBLE={() => handleConnectBLE(false)}
+          onScanAllBLE={() => handleConnectBLE(true)}
           onToggleSimulation={handleToggleSimulation}
           onToggleSpike={() => setSpikeMode((prev) => !prev)}
           onDisconnectWatch={handleDisconnectWatch}

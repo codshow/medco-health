@@ -160,7 +160,9 @@ export default function VitalsDashboard({
   watchStatus,
   spikeMode,
   webhookToken,
+  lanIp,
   onConnectBLE,
+  onScanAllBLE,
   onToggleSimulation,
   onToggleSpike,
   onDisconnectWatch,
@@ -203,6 +205,11 @@ export default function VitalsDashboard({
           <button className="medco-btn-primary" onClick={onConnectBLE}>
             ⌚ Connect Smartwatch (BLE)
           </button>
+          {onScanAllBLE && (
+            <button className="medco-btn-secondary" onClick={onScanAllBLE}>
+              🔍 Pair CB-STELLR / Any BLE
+            </button>
+          )}
           <button className="medco-btn-secondary" onClick={onToggleSimulation}>
             {watchStatus.simulating ? '⏸ Pause Live Watch Sync' : '⚡ Start Live Watch Sync'}
           </button>
@@ -345,19 +352,27 @@ export default function VitalsDashboard({
         </div>
       </div>
 
-      {/* Companion Wearable API Bridge (Apple Shortcuts / Health Connect / IoT) */}
-      <div className="medco-surface" style={{ padding: '18px 22px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
-        <div>
-          <div style={{ fontWeight: 700, fontSize: '15px', color: 'var(--text-heading)', marginBottom: '4px' }}>
-            🔗 Companion Wearable Webhook Bridge (Apple Watch / Wear OS)
+      {/* Companion Wearable API Bridge (Crossbeats CB-STELLR + Da Fit iPhone Sync) */}
+      <div className="medco-surface" style={{ padding: '20px 22px', marginBottom: '24px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '14px', marginBottom: '12px' }}>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '15px', color: 'var(--text-heading)', marginBottom: '4px' }}>
+              🔗 Crossbeats CB-STELLR / Da Fit iPhone &amp; Wearable Bridge
+            </div>
+            <div style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>
+              Webhook URL: <code>http://{lanIp || '127.0.0.1'}:5001/api/integrations/wearable/webhook</code> • Header: <code>x-medco-webhook-token: {webhookToken || 'medco_wk_demo_rahul_2026'}</code>
+            </div>
           </div>
-          <div style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>
-            Endpoint: <code>POST /api/integrations/wearable/webhook</code> • Sync Token: <code>{webhookToken || 'medco_wk_demo_rahul_2026'}</code>
-          </div>
+          <button className="medco-btn-secondary" style={{ padding: '8px 14px', fontSize: '13px' }} onClick={onTestWebhook}>
+            Send Real Webhook Packet
+          </button>
         </div>
-        <button className="medco-btn-secondary" style={{ padding: '8px 14px', fontSize: '13px' }} onClick={onTestWebhook}>
-          Send Real Webhook Packet
-        </button>
+
+        <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '12px 14px', fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+          <strong>How to connect your Crossbeats Stellar (CB-STELLR) from iPhone Da Fit:</strong><br />
+          1. <strong>Recommended (keeps watch paired to iPhone):</strong> In the <strong>Da Fit</strong> app → Profile → enable <strong>Apple Health</strong> sync. Then create an Apple <strong>Shortcuts</strong> automation that reads your latest Health samples (Heart Rate, Blood Pressure, SpO2, Steps) and sends a <code>POST</code> JSON request to the Webhook URL above.<br />
+          2. <strong>Direct BLE on Mac:</strong> Disconnect <code>CB-STELLR</code> from iPhone Bluetooth temporarily (BLE allows 1 active host), open this page in <strong>Google Chrome</strong> (or enable <code>brave://flags/#enable-web-bluetooth</code> in Brave), and click <strong>Pair CB-STELLR / Any BLE</strong>.
+        </div>
       </div>
 
       {/* Historical Telemetry Log */}

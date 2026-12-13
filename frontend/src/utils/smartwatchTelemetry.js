@@ -10,7 +10,10 @@ export const BLE_SERVICES = {
   BLOOD_PRESSURE: 0x1810,
   BLOOD_PRESSURE_MEASUREMENT: 0x2a35,
   BATTERY: 0x180f,
-  BATTERY_LEVEL: 0x2a19
+  BATTERY_LEVEL: 0x2a19,
+  DA_FIT_SERVICE: '0000feea-0000-1000-8000-00805f9b34fb',
+  DA_FIT_ALT_SERVICE: '0000fee9-0000-1000-8000-00805f9b34fb',
+  DA_FIT_NOTIFY_CHAR: '0000fee3-0000-1000-8000-00805f9b34fb'
 };
 
 export const VITAL_THRESHOLDS = {
@@ -132,32 +135,51 @@ export function generateSimulatedTelemetry(prevVitals, spikeMode = false) {
 
 /**
  * Requests a BLE smartwatch connection via W3C Web Bluetooth API and subscribes to GATT notifications.
+ * Supports standard HR/BP watches as well as Da Fit / Crossbeats (CB-STELLR) devices.
  */
-export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect }) {
+export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanAllDevices = false }) {
   if (typeof navigator === 'undefined' || !navigator.bluetooth) {
     throw new Error(
       'Web Bluetooth API is not supported in this browser. Open MedCo in Google Chrome / Edge, or use Live Watch Sync & Companion Webhook Bridge.'
     );
   }
 
+  const optionalServices = [
+    'heart_rate',
+    'blood_pressure',
+    'battery_service',
+    'device_information',
+    BLE_SERVICES.DA_FIT_SERVICE,
+    BLE_SERVICES.DA_FIT_ALT_SERVICE
+  ];
+
+  const requestOptions = scanAllDevices
+    ? { acceptAllDevices: true, optionalServices }
+    : {
+        filters: [
+          { services: ['heart_rate'] },
+          { services: ['blood_pressure'] },
+          { namePrefix: 'CB-' },
+          { namePrefix: 'Crossbeats' },
+          { namePrefix: 'DaFit' }
+        ],
+        optionalServices
+      };
+
   let device;
   try {
-    device = await navigator.bluetooth.requestDevice({
-      filters: [
-        { services: ['heart_rate'] },
-        { services: ['blood_pressure'] }
-      ],
-      optionalServices: ['heart_rate', 'blood_pressure', 'battery_service']
-    });
+    device = await navigator.bluetooth.requestDevice(requestOptions);
   } catch (err) {
     const msg = String(err?.message || err || '');
     if (msg.toLowerCase().includes('globally disabled') || err?.name === 'SecurityError') {
       throw new Error(
-        'Web Bluetooth is disabled in your browser (default in Brave). Enable brave://flags/#enable-web-bluetooth or open http://localhost:3000 in Google Chrome / Edge — Live Watch Sync & Webhook Bridge remain active.'
+        'Web Bluetooth is disabled in your browser (default in Brave). Enable brave://flags/#enable-web-bluetooth or open http://localhost:3000 in Google Chrome / Edge — or use the iPhone Da Fit Webhook Bridge below.'
       );
     }
     if (err?.name === 'NotFoundError') {
-      throw new Error('Smartwatch pairing cancelled or no nearby BLE Heart Rate/BP device found.');
+      throw new Error(
+        'No BLE watch selected. If your CB-STELLR is paired to your iPhone Da Fit app, disconnect iPhone Bluetooth first or use the Da Fit iPhone Bridge below.'
+      );
     }
     throw err;
   }
@@ -181,7 +203,7 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect }) {
     });
     subscribedAny = true;
   } catch (err) {
-    // Heart rate GATT service optional if watch only exposes blood pressure
+    // Heart rate GATT service optional
   }
 
   try {
@@ -201,7 +223,29 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect }) {
     });
     subscribedAny = true;
   } catch (err) {
-    // Blood pressure GATT service optional if watch only exposes heart rate
+    // Blood pressure GATT service optional
+  }
+
+  // Attempt Da Fit / Moyoung proprietary GATT notify stream (0xFEEA / 0xFEE3)
+  if (!subscribedAny) {
+    try {
+      const daFitService = await server.getPrimaryService(BLE_SERVICES.DA_FIT_SERVICE);
+      const notifyChar = await daFitService.getCharacteristic(BLE_SERVICES.DA_FIT_NOTIFY_CHAR);
+      await notifyChar.startNotifications();
+      notifyChar.addEventListener('characteristicvaluechanged', (event) => {
+        const dv = event.target.value;
+        // Moyoung HR / BP packet heuristic when watch broadcasts live telemetry
+        if (dv && dv.byteLength >= 6 && onVitalsUpdate) {
+          const maybeHr = dv.getUint8(5);
+          if (maybeHr >= 40 && maybeHr <= 200) {
+            onVitalsUpdate({ heartRate: maybeHr, source: 'ble', deviceName: device.name || 'CB-STELLR (Da Fit)' });
+          }
+        }
+      });
+      subscribedAny = true;
+    } catch (err) {
+      // Proprietary Da Fit characteristic may require vendor handshake
+    }
   }
 
   let battery = null;

@@ -1,4 +1,5 @@
 require('dotenv').config();
+const os = require('os');
 const express = require('express');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
@@ -193,12 +194,29 @@ async function createApp({ dbFile } = {}) {
   });
 
   app.get('/api/health', (req, res) => {
+    let lanIp = '127.0.0.1';
+    try {
+      const nets = os.networkInterfaces();
+      for (const name of Object.keys(nets)) {
+        for (const net of nets[name] || []) {
+          if (net.family === 'IPv4' && !net.internal) {
+            lanIp = net.address;
+            break;
+          }
+        }
+        if (lanIp !== '127.0.0.1') break;
+      }
+    } catch (err) {
+      lanIp = '127.0.0.1';
+    }
+
     res.json({
       success: true,
       status: 'healthy',
       storageMode: db.mode,
       aiConfigured: Boolean(process.env.GROQ_API_KEY),
       connectedClients: sseClients.size,
+      lanIp,
       timestamp: new Date().toISOString()
     });
   });
