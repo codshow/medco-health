@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { evaluateVitalsAlert } from '../utils/smartwatchTelemetry';
+import { MicIcon, SparklesIcon, UploadIcon, WatchIcon } from './Icons';
 
 const QUICK_SYMPTOMS = [
   'Headache since morning',
@@ -60,44 +61,49 @@ export default function PersonalNurseView({
   };
 
   return (
-    <div style={{ maxWidth: '940px', margin: '36px auto', padding: '0 20px', width: '100%', flex: 1 }}>
+    <div style={{ maxWidth: '940px', margin: '0 auto', padding: '32px 20px 48px', width: '100%', flex: 1 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
         <div>
-          <h1 style={{ fontSize: '28px', fontWeight: 800, color: 'var(--text-heading)', margin: '0 0 6px 0' }}>
-            ✨ MedCo AI Personal Nurse
+          <h1 style={{ fontSize: '26px', fontWeight: 800, color: 'var(--text-heading)', margin: '0 0 4px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <SparklesIcon size={22} /> MedCo AI Personal Nurse
           </h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '14px', margin: 0 }}>
-            Describe your symptoms in English or Hinglish. MedCo cross-references your live smartwatch BP &amp; HR and routes you directly to the right specialist.
+          <p style={{ color: 'var(--text-muted)', fontSize: '13.5px', margin: 0 }}>
+            Bilingual (English &amp; Hinglish) step-by-step clinical triage with allergy checks and live smartwatch correlation.
           </p>
         </div>
         <button type="button" className="medco-btn-login" onClick={onClearChat}>
-          🗑️ New Chat
+          New Consultation
         </button>
       </div>
 
       {/* Live Smartwatch Telemetry Context Strip */}
       <div
+        className="tabular-nums"
         style={{
           background: vitalsAlert.isAbnormal ? 'var(--bg-red-soft)' : 'var(--bg-emerald-soft)',
-          border: `1px solid ${vitalsAlert.isAbnormal ? '#ef4444' : '#10b981'}`,
-          borderRadius: '12px',
-          padding: '10px 16px',
+          border: `1px solid ${vitalsAlert.isAbnormal ? '#ef4444' : 'rgba(15, 118, 110, 0.25)'}`,
+          borderRadius: '10px',
+          padding: '10px 14px',
           fontSize: '13px',
           display: 'flex',
           justifyContent: 'space-between',
+          alignItems: 'center',
           flexWrap: 'wrap',
           gap: '10px',
           marginBottom: '14px'
         }}
       >
-        <div>
-          <strong>⌚ Live Watch Context ({watchStatus.connected ? 'Syncing' : 'Baseline'}):</strong>{' '}
-          BP <strong>{vitals.systolic}/{vitals.diastolic} mmHg</strong> • HR <strong>{vitals.heartRate} bpm</strong> • SpO2 <strong>{vitals.spo2}%</strong>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+          <WatchIcon size={15} />
+          <span>
+            <strong>Live Watch Context ({watchStatus.connected ? 'Active' : 'Baseline'}):</strong>{' '}
+            BP <strong>{vitals.systolic}/{vitals.diastolic} mmHg</strong> • HR <strong>{vitals.heartRate} bpm</strong> • SpO2 <strong>{vitals.spo2}%</strong>
+          </span>
         </div>
         {vitalsAlert.isAbnormal && (
           <button
             onClick={() => onBookDepartment(vitalsAlert.recommendedDept)}
-            style={{ background: '#dc2626', color: '#fff', border: 'none', borderRadius: '6px', padding: '4px 10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+            style={{ background: '#dc2626', color: '#fff', border: 'none', borderRadius: '6px', padding: '5px 10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
           >
             Contact {vitalsAlert.recommendedDept} Now →
           </button>
@@ -112,8 +118,8 @@ export default function PersonalNurseView({
             type="button"
             onClick={() => onQuickPrompt(symptom)}
             style={{
-              background: 'var(--bg-muted)',
-              color: 'var(--text-primary)',
+              background: 'var(--bg-card)',
+              color: 'var(--text-secondary)',
               border: '1px solid var(--border-color)',
               padding: '6px 12px',
               borderRadius: '9999px',
@@ -128,30 +134,30 @@ export default function PersonalNurseView({
       </div>
 
       <div className="medco-surface" style={{ display: 'flex', flexDirection: 'column', height: '540px', overflow: 'hidden' }}>
-        <div style={{ flex: 1, padding: '22px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div style={{ flex: 1, padding: '20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {aiChat.map((msg, idx) => (
             <div
               key={idx}
               style={{
                 alignSelf: msg.sender === 'user' ? 'flex-end' : 'flex-start',
-                maxWidth: '84%',
+                maxWidth: '82%',
                 background: msg.sender === 'user' ? 'var(--bg-accent)' : 'var(--bg-subtle)',
                 color: msg.sender === 'user' ? 'var(--text-on-accent)' : 'var(--text-primary)',
-                padding: '14px 18px',
-                borderRadius: '14px',
+                padding: '13px 16px',
+                borderRadius: '12px',
                 border: msg.sender === 'ai' ? '1px solid var(--border-color)' : 'none',
-                fontSize: '14px',
+                fontSize: '13.5px',
                 lineHeight: 1.55
               }}
             >
               <div style={{ whiteSpace: 'pre-line' }}>{msg.text}</div>
 
               {msg.structured && (
-                <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--border-color)', fontSize: '13px', display: 'grid', gap: '6px' }}>
-                  <div><strong>🩺 Possible Causes:</strong> {msg.structured.possibleCauses}</div>
-                  <div><strong>🌿 Home Relief:</strong> {msg.structured.homeRelief}</div>
-                  <div><strong>🚫 Restrictions:</strong> {msg.structured.restrictions}</div>
-                  <div><strong>💊 Basic OTC Guidance:</strong> {msg.structured.basicOtc}</div>
+                <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--border-color)', fontSize: '13px', display: 'grid', gap: '6px' }}>
+                  <div><strong>Possible Causes:</strong> {msg.structured.possibleCauses}</div>
+                  <div><strong>Home Relief:</strong> {msg.structured.homeRelief}</div>
+                  <div><strong>Restrictions:</strong> {msg.structured.restrictions}</div>
+                  <div><strong>Basic OTC Guidance:</strong> {msg.structured.basicOtc}</div>
                 </div>
               )}
 
@@ -162,7 +168,7 @@ export default function PersonalNurseView({
               )}
 
               {msg.followUpChips && msg.followUpChips.length > 0 && (
-                <div style={{ marginTop: '12px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ marginTop: '10px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   {msg.followUpChips.map((chip, cIdx) => (
                     <button
                       key={cIdx}
@@ -172,7 +178,7 @@ export default function PersonalNurseView({
                         background: 'var(--bg-card)',
                         color: 'var(--text-primary)',
                         border: '1px solid var(--border-strong)',
-                        padding: '6px 12px',
+                        padding: '5px 11px',
                         borderRadius: '9999px',
                         fontSize: '12px',
                         fontWeight: 600,
@@ -196,7 +202,7 @@ export default function PersonalNurseView({
                       border: 'none',
                       padding: '8px 14px',
                       borderRadius: '8px',
-                      fontSize: '13px',
+                      fontSize: '12.5px',
                       fontWeight: 700,
                       cursor: 'pointer'
                     }}
@@ -208,33 +214,34 @@ export default function PersonalNurseView({
             </div>
           ))}
           {aiLoading && (
-            <div style={{ alignSelf: 'flex-start', padding: '10px 16px', borderRadius: '12px', background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', fontSize: '13px', color: 'var(--text-muted)' }}>
-              Analyzing symptoms &amp; smartwatch telemetry...
+            <div style={{ alignSelf: 'flex-start', padding: '10px 14px', borderRadius: '10px', background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', fontSize: '13px', color: 'var(--text-muted)' }}>
+              Analyzing symptoms and smartwatch telemetry...
             </div>
           )}
           <div ref={chatEndRef} />
         </div>
 
-        <div style={{ padding: '10px 20px', background: 'var(--bg-muted)', borderTop: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-          <div style={{ fontSize: '13px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span>📁 Upload Lab Report / Blood Test:</span>
+        <div style={{ padding: '10px 18px', background: 'var(--bg-subtle)', borderTop: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+          <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <UploadIcon size={15} />
+            <span>Upload Lab Report (PDF, CSV, Text, or Image):</span>
             {uploadedFileName && <strong style={{ color: 'var(--text-heading)' }}>{uploadedFileName}</strong>}
           </div>
-          <label style={{ background: 'var(--bg-card)', border: '1px solid var(--border-strong)', padding: '6px 14px', borderRadius: '6px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', color: 'var(--text-primary)' }}>
+          <label style={{ background: 'var(--bg-card)', border: '1px solid var(--border-strong)', padding: '5px 12px', borderRadius: '6px', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer', color: 'var(--text-primary)' }}>
             Browse File
-            <input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={onReportUpload} style={{ display: 'none' }} />
+            <input type="file" accept=".pdf,.png,.jpg,.jpeg,.txt,.csv" onChange={onReportUpload} style={{ display: 'none' }} />
           </label>
         </div>
 
-        <form onSubmit={onSubmit} style={{ padding: '14px 20px', borderTop: '1px solid var(--border-color)', display: 'flex', gap: '10px', background: 'var(--bg-card)' }}>
+        <form onSubmit={onSubmit} style={{ padding: '12px 18px', borderTop: '1px solid var(--border-color)', display: 'flex', gap: '10px', background: 'var(--bg-card)' }}>
           <button
             type="button"
             className="medco-btn-secondary"
-            style={{ padding: '0 14px', borderRadius: '8px', fontSize: '13px' }}
+            style={{ padding: '0 13px', fontSize: '12.5px' }}
             onClick={handleVoiceInput}
             title="Dictate symptoms by voice"
           >
-            {listening ? '🔴 Listening...' : '🎙️ Speak'}
+            <MicIcon size={15} /> {listening ? 'Listening...' : 'Speak'}
           </button>
           <input
             type="text"
@@ -243,7 +250,7 @@ export default function PersonalNurseView({
             value={aiInput}
             onChange={(e) => onInputChange(e.target.value)}
           />
-          <button type="submit" className="medco-btn-primary" style={{ padding: '0 22px', borderRadius: '8px' }} disabled={aiLoading}>
+          <button type="submit" className="medco-btn-primary" style={{ padding: '0 20px' }} disabled={aiLoading}>
             Send
           </button>
         </form>

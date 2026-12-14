@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { evaluateVitalsAlert } from '../utils/smartwatchTelemetry';
 import AccessibleModal from './AccessibleModal';
+import { BellIcon, PlusIcon, ShieldIcon, SlidersIcon, VideoIcon } from './Icons';
 
 const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:5001';
 
@@ -70,7 +71,6 @@ export default function DoctorPortalView({
       }
       onDoctorLogin({ ...data.doctor, token: data.token });
     } catch (err) {
-      // Offline standalone mode fallback when backend is not running
       if (credForm.email.trim().toLowerCase() === 'doctor@medco.in' && credForm.password === 'MedCo@2026') {
         onDoctorLogin({ name: 'Dr. Sharma', email: credForm.email.trim(), regId: 'NMC-IND-48291', token: null });
       } else {
@@ -129,16 +129,16 @@ export default function DoctorPortalView({
 
   if (!doctorAuth) {
     return (
-      <div style={{ maxWidth: '440px', margin: '60px auto', padding: '0 20px', width: '100%', flex: 1 }}>
-        <div className="medco-surface" style={{ padding: '30px' }}>
-          <div style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#10b981', marginBottom: '8px' }}>
-            🛡️ JWT Role-Based Access Control
+      <div style={{ maxWidth: '430px', margin: '56px auto', padding: '0 20px', width: '100%', flex: 1 }}>
+        <div className="medco-surface" style={{ padding: '28px' }}>
+          <div style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--bg-accent)', marginBottom: '8px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <ShieldIcon size={14} /> JWT Role-Based Access Control
           </div>
-          <h1 style={{ fontSize: '24px', fontWeight: 800, color: 'var(--text-heading)', margin: '0 0 8px 0' }}>
+          <h1 style={{ fontSize: '23px', fontWeight: 800, color: 'var(--text-heading)', margin: '0 0 8px 0' }}>
             Doctor Portal Sign-In
           </h1>
-          <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '20px' }}>
-            Authenticated via bcrypt + JWT on <code>/api/doctor/login</code>. Clinical overrides, remote telemetry review, and Rx issuance require practitioner access.
+          <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '20px', lineHeight: 1.55 }}>
+            Authenticated via bcrypt + JWT on <code>/api/doctor/login</code>. Clinical overrides, telemetry limits, and Rx issuance require practitioner access.
           </p>
 
           <form onSubmit={handleLoginSubmit} style={{ display: 'grid', gap: '12px' }}>
@@ -166,17 +166,17 @@ export default function DoctorPortalView({
                 required
               />
             </div>
-            {authError && <div style={{ color: '#ef4444', fontSize: '12px', fontWeight: 600 }}>{authError}</div>}
-            <button type="submit" className="medco-btn-primary" style={{ width: '100%', borderRadius: '8px' }} disabled={authLoading}>
+            {authError && <div style={{ color: '#dc2626', fontSize: '12px', fontWeight: 600 }}>{authError}</div>}
+            <button type="submit" className="medco-btn-primary" style={{ width: '100%' }} disabled={authLoading}>
               {authLoading ? 'Verifying...' : 'Authenticate & Enter Doctor Portal'}
             </button>
             <button
               type="button"
               className="medco-btn-secondary"
-              style={{ width: '100%', borderRadius: '8px', padding: '9px' }}
+              style={{ width: '100%', padding: '9px' }}
               onClick={() => setCredForm({ email: 'doctor@medco.in', password: 'MedCo@2026' })}
             >
-              Fill Demo Credentials (Viva / Testing)
+              Fill Demo Credentials
             </button>
           </form>
         </div>
@@ -192,39 +192,31 @@ export default function DoctorPortalView({
 
   return (
     <div className="medco-section-wrap">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '26px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '22px' }}>
         <div>
-          <h1 style={{ fontSize: '28px', fontWeight: 800, color: 'var(--text-heading)', margin: '0 0 6px 0' }}>
+          <h1 style={{ fontSize: '26px', fontWeight: 800, color: 'var(--text-heading)', margin: '0 0 4px 0' }}>
             {greeting}, {doctorAuth.name}
           </h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '14px', margin: 0 }}>
-            Remote Smartwatch Telemetry Monitor, Refill Alerts &amp; Digital Rx Management ({doctorAuth.regId})
+          <p style={{ color: 'var(--text-muted)', fontSize: '13.5px', margin: 0 }}>
+            Clinical Workstation • Remote Telemetry, Telehealth Queue &amp; Digital Rx ({doctorAuth.regId})
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
           <button
             type="button"
             onClick={onToggleAvailability}
-            style={{
-              background: doctorAvailable ? 'var(--bg-emerald-soft)' : 'var(--bg-red-soft)',
-              color: doctorAvailable ? '#10b981' : '#ef4444',
-              border: `1px solid ${doctorAvailable ? '#10b981' : '#ef4444'}`,
-              padding: '9px 16px',
-              borderRadius: '10px',
-              fontWeight: 700,
-              fontSize: '13px',
-              cursor: 'pointer'
-            }}
+            className={`medco-status-chip ${doctorAvailable ? 'online' : 'danger'}`}
+            style={{ cursor: 'pointer', padding: '8px 14px', fontSize: '12px' }}
           >
-            {doctorAvailable ? '🟢 Duty Status: Available' : '🔴 Duty Status: Off-Duty'}
+            {doctorAvailable ? 'Duty Status: Available' : 'Duty Status: Off-Duty'}
           </button>
 
-          <button className="medco-btn-secondary" style={{ padding: '9px 14px', borderRadius: '10px', fontSize: '13px' }} onClick={handleToggleAudit}>
-            {showAudit ? 'Hide Audit Log' : '📜 Audit Log'}
+          <button className="medco-btn-secondary" style={{ padding: '8px 13px', fontSize: '12.5px' }} onClick={handleToggleAudit}>
+            {showAudit ? 'Hide Audit Log' : 'Audit Log'}
           </button>
-          <button className="medco-btn-primary" style={{ padding: '10px 18px', borderRadius: '10px' }} onClick={onOpenAddPatient}>
-            + Add Patient
+          <button className="medco-btn-primary" style={{ padding: '8px 14px', fontSize: '12.5px' }} onClick={onOpenAddPatient}>
+            <PlusIcon size={15} /> Add Patient
           </button>
           <button className="medco-btn-login" onClick={onDoctorLogout}>
             Lock Portal
@@ -234,9 +226,9 @@ export default function DoctorPortalView({
 
       {/* Audit Log Panel */}
       {showAudit && (
-        <div className="medco-surface" style={{ padding: '18px 22px', marginBottom: '22px' }}>
-          <div style={{ fontWeight: 700, fontSize: '15px', marginBottom: '10px', color: 'var(--text-heading)' }}>
-            📜 Clinical Audit Trail
+        <div className="medco-surface" style={{ padding: '16px 20px', marginBottom: '20px' }}>
+          <div style={{ fontWeight: 700, fontSize: '14.5px', marginBottom: '10px', color: 'var(--text-heading)' }}>
+            Clinical Audit Trail
           </div>
           {auditLogs.length === 0 ? (
             <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
@@ -245,7 +237,7 @@ export default function DoctorPortalView({
           ) : (
             <div style={{ display: 'grid', gap: '6px', fontSize: '12px' }}>
               {auditLogs.slice(0, 8).map((log, i) => (
-                <div key={i} style={{ padding: '8px 10px', borderRadius: '8px', background: 'var(--bg-subtle)', display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                <div key={i} className="tabular-nums" style={{ padding: '8px 10px', borderRadius: '8px', background: 'var(--bg-subtle)', display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
                   <span><strong>{log.action}</strong> — {log.detail} ({log.actor})</span>
                   <span style={{ color: 'var(--text-muted)' }}>{new Date(log.timestamp).toLocaleString()}</span>
                 </div>
@@ -257,10 +249,10 @@ export default function DoctorPortalView({
 
       {/* Live Remote Smartwatch Stream Banner */}
       <div
-        className="medco-surface"
+        className="medco-surface tabular-nums"
         style={{
-          padding: '18px 22px',
-          marginBottom: '22px',
+          padding: '16px 20px',
+          marginBottom: '20px',
           borderColor: livePatientAlert.isAbnormal ? '#ef4444' : 'var(--border-color)',
           background: livePatientAlert.isAbnormal ? 'var(--bg-red-soft)' : 'var(--bg-card)',
           display: 'flex',
@@ -271,12 +263,12 @@ export default function DoctorPortalView({
         }}
       >
         <div>
-          <div style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: livePatientAlert.isAbnormal ? '#ef4444' : '#10b981', marginBottom: '4px' }}>
+          <div style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: livePatientAlert.isAbnormal ? '#dc2626' : 'var(--bg-accent)', marginBottom: '4px' }}>
             {consecutiveAlerts >= 3
-              ? `🚨 ESCALATED REMOTE TELEMETRY ALERT (${consecutiveAlerts} consecutive spikes)`
+              ? `ESCALATED REMOTE TELEMETRY ALERT (${consecutiveAlerts} consecutive spikes)`
               : livePatientAlert.isAbnormal
-              ? `⚠️ Remote Smartwatch Threshold Alert (${consecutiveAlerts || 1}/3)`
-              : '⌚ Remote Patient Smartwatch Feed'}
+              ? `Remote Smartwatch Threshold Alert (${consecutiveAlerts || 1}/3)`
+              : 'Remote Patient Smartwatch Stream'}
           </div>
           <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-heading)' }}>
             Active Patient Stream: BP {vitals.systolic}/{vitals.diastolic} mmHg • HR {vitals.heartRate} bpm • SpO2 {vitals.spo2}%
@@ -287,13 +279,13 @@ export default function DoctorPortalView({
         </div>
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
           {livePatientAlert.isAbnormal && (
-            <div style={{ fontSize: '13px', fontWeight: 700, color: '#ef4444' }}>
+            <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#dc2626' }}>
               {livePatientAlert.reasons.join(' | ')}
             </div>
           )}
           {onUpdateThresholds && (
             <button className="medco-btn-secondary" style={{ padding: '7px 12px', fontSize: '12px' }} onClick={() => setEditingLimits((v) => !v)}>
-              {editingLimits ? 'Close Thresholds' : '⚙️ Set Custom BP/HR Limits'}
+              <SlidersIcon size={14} /> {editingLimits ? 'Close Thresholds' : 'Set Custom BP/HR Limits'}
             </button>
           )}
         </div>
@@ -302,7 +294,7 @@ export default function DoctorPortalView({
       {editingLimits && onUpdateThresholds && (
         <form
           className="medco-surface"
-          style={{ padding: '16px 20px', marginBottom: '22px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '12px', alignItems: 'end' }}
+          style={{ padding: '16px 20px', marginBottom: '20px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '12px', alignItems: 'end' }}
           onSubmit={(e) => {
             e.preventDefault();
             onUpdateThresholds({
@@ -339,9 +331,9 @@ export default function DoctorPortalView({
 
       {/* Incoming WebRTC Telehealth Calls Queue */}
       {activeCallRooms && activeCallRooms.length > 0 && (
-        <div className="medco-surface" style={{ padding: '18px 22px', marginBottom: '22px', borderColor: '#10b981', background: 'var(--bg-emerald-soft)' }}>
-          <div style={{ fontWeight: 700, fontSize: '15px', marginBottom: '12px', color: 'var(--text-heading)' }}>
-            📹 Incoming Live WebRTC Video Calls ({activeCallRooms.length})
+        <div className="medco-surface" style={{ padding: '16px 20px', marginBottom: '20px', borderColor: 'var(--bg-accent)', background: 'var(--bg-emerald-soft)' }}>
+          <div style={{ fontWeight: 700, fontSize: '14.5px', marginBottom: '12px', color: 'var(--text-heading)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <VideoIcon size={16} /> Incoming Live WebRTC Video Calls ({activeCallRooms.length})
           </div>
           <div style={{ display: 'grid', gap: '10px' }}>
             {activeCallRooms.map((room) => (
@@ -350,7 +342,7 @@ export default function DoctorPortalView({
                   <div style={{ fontWeight: 700, fontSize: '14px' }}>{room.patientName} — {room.speciality}</div>
                   <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Room: {room.roomId} • Complaint: {room.symptom}</div>
                 </div>
-                <button className="medco-btn-primary" style={{ padding: '8px 14px', fontSize: '13px' }} onClick={() => onJoinVideoCall(room)}>
+                <button className="medco-btn-primary" style={{ padding: '8px 14px', fontSize: '12.5px' }} onClick={() => onJoinVideoCall(room)}>
                   Join Video Call →
                 </button>
               </div>
@@ -361,11 +353,11 @@ export default function DoctorPortalView({
 
       {/* Refill Request Notifications */}
       {refillRequests.length > 0 && (
-        <div className="medco-surface" style={{ padding: '18px 22px', marginBottom: '24px' }}>
-          <div style={{ fontWeight: 700, fontSize: '15px', marginBottom: '12px', color: 'var(--text-heading)' }}>
-            🔔 Medication Refill Alerts ({refillRequests.length})
+        <div className="medco-surface" style={{ padding: '16px 20px', marginBottom: '20px' }}>
+          <div style={{ fontWeight: 700, fontSize: '14.5px', marginBottom: '12px', color: 'var(--text-heading)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <BellIcon size={16} /> Medication Refill Alerts ({refillRequests.length})
           </div>
-          <div style={{ display: 'grid', gap: '10px' }}>
+          <div style={{ display: 'grid', gap: '8px' }}>
             {refillRequests.map((req) => (
               <div
                 key={req.id}
@@ -376,7 +368,7 @@ export default function DoctorPortalView({
                   flexWrap: 'wrap',
                   gap: '10px',
                   padding: '10px 14px',
-                  borderRadius: '10px',
+                  borderRadius: '8px',
                   background: 'var(--bg-subtle)',
                   border: '1px solid var(--border-color)'
                 }}
@@ -386,7 +378,7 @@ export default function DoctorPortalView({
                 </div>
                 {req.status === 'Pending' && (
                   <div style={{ display: 'flex', gap: '8px' }}>
-                    <button className="medco-btn-primary" style={{ padding: '6px 12px', fontSize: '12px', borderRadius: '6px' }} onClick={() => onResolveRefill(req.id, 'Approved')}>
+                    <button className="medco-btn-primary" style={{ padding: '6px 12px', fontSize: '12px' }} onClick={() => onResolveRefill(req.id, 'Approved')}>
                       Approve Refill
                     </button>
                     <button className="medco-btn-login" style={{ padding: '6px 12px', fontSize: '12px' }} onClick={() => onResolveRefill(req.id, 'Dismissed')}>
@@ -402,16 +394,16 @@ export default function DoctorPortalView({
 
       {/* Scheduled Appointments Queue */}
       {appointments && appointments.length > 0 && (
-        <div className="medco-surface" style={{ padding: '18px 22px', marginBottom: '24px' }}>
-          <div style={{ fontWeight: 700, fontSize: '15px', marginBottom: '12px', color: 'var(--text-heading)' }}>
-            📅 Scheduled Appointments Queue ({appointments.length})
+        <div className="medco-surface" style={{ padding: '16px 20px', marginBottom: '20px' }}>
+          <div style={{ fontWeight: 700, fontSize: '14.5px', marginBottom: '12px', color: 'var(--text-heading)' }}>
+            Scheduled Appointments Queue ({appointments.length})
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px' }}>
             {appointments.slice(0, 6).map((appt) => (
-              <div key={appt.id} style={{ padding: '12px', borderRadius: '10px', background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', fontSize: '13px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '6px' }}>
+              <div key={appt.id} className="tabular-nums" style={{ padding: '12px', borderRadius: '10px', background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', fontSize: '13px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '6px', marginBottom: '4px' }}>
                   <div style={{ fontWeight: 700, color: 'var(--text-heading)' }}>{appt.patientName} ({appt.age} yrs)</div>
-                  <span style={{ fontSize: '11px', fontWeight: 700, color: appt.status === 'Cancelled' ? '#ef4444' : '#10b981' }}>{appt.status || 'Confirmed'}</span>
+                  <span className={`medco-status-chip ${appt.status === 'Cancelled' ? 'danger' : 'online'}`}>{appt.status || 'Confirmed'}</span>
                 </div>
                 <div style={{ color: 'var(--text-secondary)' }}>{appt.selectedDoctor} • {appt.speciality}</div>
                 <div style={{ color: 'var(--text-muted)', fontSize: '12px', marginTop: '4px', marginBottom: '8px' }}>
@@ -433,7 +425,7 @@ export default function DoctorPortalView({
         <input
           type="text"
           className="medco-input"
-          placeholder="Search patients by name or issue..."
+          placeholder="Search patients by name or clinical issue..."
           value={patientQuery}
           onChange={(e) => setPatientQuery(e.target.value)}
         />
@@ -441,7 +433,7 @@ export default function DoctorPortalView({
 
       {/* Visited Patients & Remote Vitals List */}
       <div className="medco-surface" style={{ overflow: 'hidden' }}>
-        <div style={{ padding: '18px 22px', borderBottom: '1px solid var(--border-color)', fontWeight: 700, fontSize: '16px', color: 'var(--text-heading)' }}>
+        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-color)', fontWeight: 700, fontSize: '15px', color: 'var(--text-heading)' }}>
           Visited Patients &amp; Live Watch Telemetry ({filteredPatients.length})
         </div>
         {filteredPatients.length === 0 ? (
@@ -452,15 +444,15 @@ export default function DoctorPortalView({
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             {filteredPatients.map((pat, idx) => {
               const patVitals = pat.id === 1 ? vitals : pat.vitals || { heartRate: 76, systolic: 118, diastolic: 76 };
-              const patAlert = evaluateVitalsAlert(patVitals);
+              const patAlert = evaluateVitalsAlert(patVitals, customThresholds);
               return (
                 <div
                   key={pat.id}
-                  className="medco-doctor-row"
+                  className="medco-doctor-row tabular-nums"
                   onMouseEnter={() => setHoveredPatientId(pat.id)}
                   onMouseLeave={() => setHoveredPatientId(null)}
                   style={{
-                    padding: '18px 22px',
+                    padding: '16px 20px',
                     borderBottom: idx !== filteredPatients.length - 1 ? '1px solid var(--border-color)' : 'none',
                     display: 'grid',
                     gridTemplateColumns: '1.2fr 1.2fr 1.3fr 1.1fr 1.2fr',
@@ -470,41 +462,41 @@ export default function DoctorPortalView({
                   }}
                 >
                   <div>
-                    <div style={{ fontWeight: 700, fontSize: '15px', color: 'var(--text-heading)' }}>{pat.name}</div>
-                    <div style={{ color: 'var(--text-muted)', fontSize: '13px' }}>{pat.age} yrs • {pat.gender}</div>
+                    <div style={{ fontWeight: 700, fontSize: '14.5px', color: 'var(--text-heading)' }}>{pat.name}</div>
+                    <div style={{ color: 'var(--text-muted)', fontSize: '12.5px' }}>{pat.age} yrs • {pat.gender}</div>
                   </div>
                   <div>
-                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Issue</div>
-                    <div style={{ fontWeight: 600, fontSize: '14px' }}>{pat.issue}</div>
+                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Chief Issue</div>
+                    <div style={{ fontWeight: 600, fontSize: '13.5px' }}>{pat.issue}</div>
                     <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>{pat.currentIssue}</div>
                   </div>
                   <div>
-                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Smartwatch Vitals</div>
-                    <div style={{ fontSize: '13px', fontWeight: 700, color: patAlert.isAbnormal ? '#ef4444' : '#10b981' }}>
+                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Watch Vitals</div>
+                    <div style={{ fontSize: '13px', fontWeight: 700, color: patAlert.isAbnormal ? '#dc2626' : 'var(--bg-accent)' }}>
                       {patVitals.systolic}/{patVitals.diastolic} mmHg • {patVitals.heartRate} bpm
                     </div>
                   </div>
                   <div>
-                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Medical History</div>
-                    <div style={{ color: 'var(--text-muted)', fontSize: '13px' }}>{pat.history || 'None'}</div>
+                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>History</div>
+                    <div style={{ color: 'var(--text-muted)', fontSize: '12.5px' }}>{pat.history || 'None'}</div>
                   </div>
                   <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                     <button
                       className="medco-btn-secondary"
-                      style={{ padding: '6px 10px', fontSize: '12px', borderRadius: '6px' }}
+                      style={{ padding: '6px 10px', fontSize: '12px' }}
                       onClick={() => onEditPatient(pat)}
                     >
                       Edit
                     </button>
                     <button
                       className="medco-btn-primary"
-                      style={{ padding: '6px 10px', fontSize: '12px', borderRadius: '6px' }}
+                      style={{ padding: '6px 10px', fontSize: '12px' }}
                       onClick={() => {
                         setRxModalPatient(pat);
                         setRxDiagnosis(pat.issue);
                       }}
                     >
-                      ℞ Write Rx
+                      Write Rx
                     </button>
                   </div>
                 </div>
@@ -516,10 +508,10 @@ export default function DoctorPortalView({
 
       {/* Multi-Medication Digital Rx Modal */}
       {rxModalPatient && (
-        <AccessibleModal title={`℞ Issue Digital Rx — ${rxModalPatient.name}`} maxWidth="520px" onClose={() => setRxModalPatient(null)}>
+        <AccessibleModal title={`Issue Digital Rx — ${rxModalPatient.name}`} maxWidth="520px" onClose={() => setRxModalPatient(null)}>
           {patientAllergies && patientAllergies.length > 0 && (
-            <div style={{ background: 'var(--bg-amber-soft)', border: '1px solid #f59e0b', borderRadius: '10px', padding: '10px 12px', fontSize: '12px', fontWeight: 600, marginBottom: '12px' }}>
-              ⚠️ Patient Allergy Alert: {patientAllergies.join(', ')} — verify before prescribing.
+            <div style={{ background: 'var(--bg-amber-soft)', border: '1px solid #f59e0b', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', fontWeight: 600, marginBottom: '12px' }}>
+              Patient Allergy Alert: {patientAllergies.join(', ')} — verify before prescribing.
             </div>
           )}
           <form onSubmit={handleRxSubmit} style={{ display: 'grid', gap: '12px' }}>
@@ -537,7 +529,7 @@ export default function DoctorPortalView({
               </div>
               <div style={{ display: 'grid', gap: '8px' }}>
                 {rxMedications.map((med, idx) => (
-                  <div key={idx} style={{ padding: '10px', borderRadius: '10px', background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', display: 'grid', gap: '8px' }}>
+                  <div key={idx} style={{ padding: '10px', borderRadius: '8px', background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', display: 'grid', gap: '8px' }}>
                     <input
                       className="medco-input"
                       placeholder="Medication name (e.g. Tab. Paracetamol)"
@@ -570,7 +562,7 @@ export default function DoctorPortalView({
               <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Clinical Advice &amp; Watch Monitoring</label>
               <textarea rows="2" className="medco-textarea" value={rxNotes} onChange={(e) => setRxNotes(e.target.value)} />
             </div>
-            <button type="submit" className="medco-btn-primary" style={{ width: '100%', borderRadius: '8px' }}>
+            <button type="submit" className="medco-btn-primary" style={{ width: '100%' }}>
               Publish Official Rx to Patient Portal
             </button>
           </form>

@@ -7,12 +7,15 @@ import DoctorPortalView from './components/DoctorPortalView';
 import TelehealthVideoModal from './components/TelehealthVideoModal';
 import AccessibleModal from './components/AccessibleModal';
 import {
+  ActivityIcon,
+  AlertIcon,
   BellIcon,
   CalendarIcon,
   FileRxIcon,
   HeartPulseIcon,
   MenuIcon,
   MoonIcon,
+  PhoneCallIcon,
   ShieldIcon,
   SparklesIcon,
   StethoscopeIcon,
@@ -438,27 +441,27 @@ function App() {
   ];
 
   const specialtiesList = [
-    { icon: '👨‍⚕️', title: 'General Physician', price: 399 },
-    { icon: '❤️', title: 'Cardiology', price: 699 },
-    { icon: '👁️', title: 'Ophthalmology', price: 499 },
-    { icon: '🌿', title: 'Dermatology', price: 499 },
-    { icon: '🦴', title: 'Orthopedics', price: 599 },
-    { icon: '🥗', title: 'Stomach & digestion', price: 399 },
-    { icon: '👩‍⚕️', title: 'Gynecology', price: 399 },
-    { icon: '🧠', title: 'Psychiatry', price: 599 },
-    { icon: '👶', title: 'Pediatrics', price: 399 },
-    { icon: '🛡️', title: 'Urology', price: 499 }
+    { code: 'GP', title: 'General Physician', price: 399 },
+    { code: 'CA', title: 'Cardiology', price: 699 },
+    { code: 'OP', title: 'Ophthalmology', price: 499 },
+    { code: 'DE', title: 'Dermatology', price: 499 },
+    { code: 'OR', title: 'Orthopedics', price: 599 },
+    { code: 'GI', title: 'Stomach & digestion', price: 399 },
+    { code: 'GY', title: 'Gynecology', price: 399 },
+    { code: 'PS', title: 'Psychiatry', price: 599 },
+    { code: 'PE', title: 'Pediatrics', price: 399 },
+    { code: 'UR', title: 'Urology', price: 499 }
   ];
 
   const healthConcernsList = [
-    { image: '🤧', title: 'Cough & cold?', dept: 'General Physician', price: 399 },
-    { image: '🤕', title: 'Headache / Migraine?', dept: 'General Physician', price: 399 },
-    { image: '👁️', title: 'Eye irritation?', dept: 'Ophthalmology', price: 499 },
-    { image: '✨', title: 'Skin rash & itching?', dept: 'Dermatology', price: 499 },
-    { image: '🦴', title: 'Knee or Back Pain?', dept: 'Orthopedics', price: 599 },
-    { image: '❤️', title: 'High BP / Heart Rate?', dept: 'Cardiology', price: 699 },
-    { image: '🍽️', title: 'Acidity / Stomach issues?', dept: 'Stomach & digestion', price: 399 },
-    { image: '🤒', title: 'Sick child?', dept: 'Pediatrics', price: 399 }
+    { code: 'RESP', title: 'Cough & cold?', dept: 'General Physician', price: 399 },
+    { code: 'NEUR', title: 'Headache / Migraine?', dept: 'General Physician', price: 399 },
+    { code: 'OPHT', title: 'Eye irritation?', dept: 'Ophthalmology', price: 499 },
+    { code: 'DERM', title: 'Skin rash & itching?', dept: 'Dermatology', price: 499 },
+    { code: 'ORTH', title: 'Knee or Back Pain?', dept: 'Orthopedics', price: 599 },
+    { code: 'CARD', title: 'High BP / Heart Rate?', dept: 'Cardiology', price: 699 },
+    { code: 'GAST', title: 'Acidity / Stomach issues?', dept: 'Stomach & digestion', price: 399 },
+    { code: 'PEDI', title: 'Sick child?', dept: 'Pediatrics', price: 399 }
   ];
 
   const doctorsList = [
@@ -961,7 +964,7 @@ function App() {
         {
           sender: 'ai',
           text: localAnalysis.isEmergency
-            ? '⚠️ Urgent symptoms detected! Please seek immediate medical attention or call 112 / 108.'
+            ? 'Urgent symptoms detected. Please seek immediate medical attention or call 112 / 108.'
             : 'Personal Nurse Clinical Triage (Smartwatch & Allergy-Aware Assessment):',
           structured: localAnalysis.structured,
           vitalsNote: localAnalysis.vitalsNote,
@@ -1027,11 +1030,11 @@ function App() {
 
     setAiChat((prev) => [
       ...prev,
-      { sender: 'user', text: `📁 Uploaded lab report: ${file.name}` },
+      { sender: 'user', text: `Uploaded lab report: ${file.name}` },
       {
         sender: 'ai',
-        text: `🔍 Lab Report Analysis (${file.name}):\n\n${summary}${markerLines}`,
-        vitalsNote: `⌚ Smartwatch Cross-Check: BP ${vitals.systolic}/${vitals.diastolic} mmHg • HR ${vitals.heartRate} bpm`,
+        text: `Lab Report Analysis (${file.name}):\n\n${summary}${markerLines}`,
+        vitalsNote: `Smartwatch Cross-Check: BP ${vitals.systolic}/${vitals.diastolic} mmHg • HR ${vitals.heartRate} bpm`,
         department: dept
       }
     ]);
@@ -1365,7 +1368,7 @@ function App() {
         <>
           <section className="medco-hero">
             <div>
-              <div className="medco-badge">
+              <div className="medco-eyebrow">
                 <span className={`medco-pulse-dot ${heroAlert.isAbnormal ? 'alert' : ''}`} />
                 {watchStatus.connected ? `Smartwatch Connected • ${watchStatus.deviceName}` : 'Wearable BLE & Clinical Telemetry'}
               </div>
@@ -1384,10 +1387,10 @@ function App() {
                   <SparklesIcon size={16} /> Ask Personal Nurse AI →
                 </button>
               </div>
-              <div className="medco-trust-tags">
-                <span><WatchIcon size={14} /> BLE GATT 0x180D / 0x1810</span>
-                <span><ShieldIcon size={14} /> JWT &amp; HMAC Verified</span>
-                <span><VideoIcon size={14} /> 2-Way WebRTC Telehealth</span>
+              <div className="medco-trust-strip">
+                <div className="medco-trust-item"><WatchIcon size={15} /> BLE GATT 0x180D / 0x1810</div>
+                <div className="medco-trust-item"><ShieldIcon size={15} /> JWT &amp; HMAC Verified</div>
+                <div className="medco-trust-item"><VideoIcon size={15} /> 2-Way WebRTC Telehealth</div>
               </div>
             </div>
 
@@ -1398,7 +1401,7 @@ function App() {
                   <span className={`medco-pulse-dot ${heroAlert.isAbnormal ? 'alert' : ''}`} />
                   Live Telemetry Stream
                 </div>
-                <span style={{ fontSize: '11px', color: '#94a3b8' }}>🔋 {vitals.battery || 86}% • {watchStatus.source.toUpperCase()}</span>
+                <span className="tabular-nums" style={{ fontSize: '11px', color: '#94a3b8' }}>Battery {vitals.battery || 86}% • {watchStatus.source.toUpperCase()}</span>
               </div>
 
               <svg viewBox="0 0 360 58" style={{ width: '100%', height: '58px', marginBottom: '6px' }}>
@@ -1417,28 +1420,32 @@ function App() {
                   <div style={{ fontSize: '11px', color: '#94a3b8', display: 'flex', alignItems: 'center', gap: '5px' }}>
                     <HeartPulseIcon size={13} /> Heart Rate
                   </div>
-                  <div style={{ fontSize: '28px', fontWeight: 800, marginTop: '4px', color: heroAlert.isAbnormal ? '#f87171' : '#f8fafc' }}>
+                  <div className="tabular-nums" style={{ fontSize: '28px', fontWeight: 800, marginTop: '4px', color: heroAlert.isAbnormal ? '#f87171' : '#f8fafc' }}>
                     {vitals.heartRate} <span style={{ fontSize: '13px', fontWeight: 500, color: '#94a3b8' }}>bpm</span>
                   </div>
                 </div>
                 <div className="medco-console-metric">
-                  <div style={{ fontSize: '11px', color: '#94a3b8' }}>Blood Pressure</div>
-                  <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: heroAlert.isAbnormal ? '#f87171' : '#f8fafc' }}>
+                  <div style={{ fontSize: '11px', color: '#94a3b8', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <ActivityIcon size={13} /> Blood Pressure
+                  </div>
+                  <div className="tabular-nums" style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: heroAlert.isAbnormal ? '#f87171' : '#f8fafc' }}>
                     {vitals.systolic}/{vitals.diastolic} <span style={{ fontSize: '12px', fontWeight: 500, color: '#94a3b8' }}>mmHg</span>
                   </div>
                 </div>
                 <div className="medco-console-metric">
                   <div style={{ fontSize: '11px', color: '#94a3b8' }}>Oxygen Saturation</div>
-                  <div style={{ fontSize: '22px', fontWeight: 700, marginTop: '4px' }}>{vitals.spo2}% SpO2</div>
+                  <div className="tabular-nums" style={{ fontSize: '22px', fontWeight: 700, marginTop: '4px' }}>{vitals.spo2}% SpO2</div>
                 </div>
                 <div className="medco-console-metric">
                   <div style={{ fontSize: '11px', color: '#94a3b8' }}>Readiness &amp; Activity</div>
-                  <div style={{ fontSize: '20px', fontWeight: 700, marginTop: '4px' }}>{heroInsights.recoveryScore}/100 • {vitals.steps.toLocaleString()} steps</div>
+                  <div className="tabular-nums" style={{ fontSize: '20px', fontWeight: 700, marginTop: '4px' }}>{heroInsights.recoveryScore}/100 • {vitals.steps.toLocaleString()} steps</div>
                 </div>
               </div>
 
               <div style={{ marginTop: '14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', color: '#cbd5e1' }}>
-                <span>{heroAlert.isAbnormal ? '⚠️ Elevated threshold flagged' : '● Normal Sinus Baseline'}</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  {heroAlert.isAbnormal ? <><AlertIcon size={14} /> Elevated threshold flagged</> : 'Normal Sinus Baseline'}
+                </span>
                 <span style={{ color: '#14b8a6', fontWeight: 700 }}>Open 3D Vitals &amp; ECG →</span>
               </div>
             </div>
@@ -1615,14 +1622,19 @@ function App() {
 
       {/* Emergency SOS Modal */}
       {sosModal && (
-        <AccessibleModal title="🆘 Emergency Medical SOS" borderColor="#ef4444" onClose={() => setSosModal(false)}>
+        <AccessibleModal title="Emergency Medical SOS" borderColor="#ef4444" onClose={() => setSosModal(false)}>
           <p style={{ fontSize: '14px', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
             If you are experiencing chest pain, severe shortness of breath, dizziness, or fainting, call emergency services immediately:
           </p>
-          <div style={{ background: 'var(--bg-red-soft)', border: '1px solid #ef4444', borderRadius: '12px', padding: '14px', marginBottom: '16px', fontSize: '14px' }}>
-            <div><strong>🚑 National Emergency / Ambulance:</strong> 112 / 108</div>
-            <div style={{ marginTop: '6px' }}>
-              <strong>⌚ Live Telemetry Snapshot for Paramedics:</strong><br />
+          <div style={{ background: 'var(--bg-red-soft)', border: '1px solid #ef4444', borderRadius: '10px', padding: '14px', marginBottom: '16px', fontSize: '14px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <PhoneCallIcon size={15} />
+              <strong>National Emergency / Ambulance:</strong> 112 / 108
+            </div>
+            <div className="tabular-nums" style={{ marginTop: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, marginBottom: '4px' }}>
+                <WatchIcon size={15} /> Live Telemetry Snapshot for Paramedics
+              </div>
               BP: <strong>{vitals.systolic}/{vitals.diastolic} mmHg</strong> • HR: <strong>{vitals.heartRate} bpm</strong> • SpO2: <strong>{vitals.spo2}%</strong>
             </div>
           </div>
@@ -1650,7 +1662,7 @@ function App() {
 
       {/* Book Appointment Modal (FR-09 validation + past-date + double-booking block) */}
       {appointmentModal && (
-        <AccessibleModal title="📅 Book Appointment" onClose={() => setAppointmentModal(false)}>
+        <AccessibleModal title="Book Appointment" onClose={() => setAppointmentModal(false)}>
           <form onSubmit={handleAppointmentSubmit}>
             <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
               Patient Name <span style={{ color: '#ef4444' }}>*</span>
@@ -1756,7 +1768,7 @@ function App() {
       {/* Add / Edit Patient Modal */}
       {addPatientModal && (
         <AccessibleModal
-          title={editingPatientId !== null ? '✏️ Edit Patient Record' : '➕ Add New Patient'}
+          title={editingPatientId !== null ? 'Edit Patient Record' : 'Add New Patient'}
           onClose={() => setAddPatientModal(false)}
         >
           <form onSubmit={handleAddOrUpdatePatient}>
@@ -1815,7 +1827,7 @@ function App() {
       )}
 
       {consultationModal && (
-        <AccessibleModal title="📹 Consult with a Doctor" onClose={() => setConsultationModal(false)}>
+        <AccessibleModal title="Video Consultation" onClose={() => setConsultationModal(false)}>
           <form onSubmit={handleConsultSubmit}>
             <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Patient Name *</label>
             <input

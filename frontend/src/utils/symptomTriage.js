@@ -185,8 +185,8 @@ export function analyzeSymptomsLocally(userText, vitals, allergies = []) {
 
   const vitalsNote = vitals
     ? vitalsStatus.isAbnormal
-      ? `⚠️ Smartwatch Alert: Your live vitals show ${vitalsStatus.reasons.join(' & ')}. Immediate physician review is strongly advised.`
-      : `⌚ Smartwatch Cross-Check: Live HR ${vitals.heartRate} bpm, BP ${vitals.systolic}/${vitals.diastolic} mmHg, SpO2 ${vitals.spo2}% (within normal baseline).`
+      ? `Smartwatch Alert: Your live vitals show ${vitalsStatus.reasons.join(' & ')}. Immediate physician review is strongly advised.`
+      : `Smartwatch Cross-Check: Live HR ${vitals.heartRate} bpm, BP ${vitals.systolic}/${vitals.diastolic} mmHg, SpO2 ${vitals.spo2}% (within normal baseline).`
     : null;
 
   const checkAllergySafeOtc = (rawOtc) => {
@@ -202,7 +202,7 @@ export function analyzeSymptomsLocally(userText, vitals, allergies = []) {
       warnings.push('ALLERGY GUARD: Avoid Paracetamol due to your recorded allergy.');
     }
     if (warnings.length > 0) {
-      return `⛔ ${warnings.join(' ')} Consult a MedCo physician before taking any medication.`;
+      return `${warnings.join(' ')} Consult a MedCo physician before taking any medication.`;
     }
     return rawOtc;
   };

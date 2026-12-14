@@ -69,7 +69,7 @@ export function exportPrescriptionPDF(rx, vitals, onBlocked, sevenDaySummary = n
   <body>
     <div class="header">
       <div>
-        <div class="brand">🩺 MedCo Healthcare</div>
+        <div class="brand">MedCo Healthcare</div>
         <div class="sub">Smart Healthcare Appointment &amp; Smartwatch Telemetry Platform</div>
       </div>
       <div class="rx-meta">
@@ -95,9 +95,9 @@ export function exportPrescriptionPDF(rx, vitals, onBlocked, sevenDaySummary = n
     </div>
 
     <div class="vitals-strip">
-      <div><strong>⌚ Smartwatch BP:</strong> ${escapeHtml(bpDisplay)}</div>
-      <div><strong>❤️ Heart Rate:</strong> ${escapeHtml(hrDisplay)}</div>
-      <div><strong>🫁 SpO2:</strong> ${escapeHtml(spo2Display)}</div>
+      <div><strong>Smartwatch BP:</strong> ${escapeHtml(bpDisplay)}</div>
+      <div><strong>Heart Rate:</strong> ${escapeHtml(hrDisplay)}</div>
+      <div><strong>SpO2:</strong> ${escapeHtml(spo2Display)}</div>
       <div><strong>Synced:</strong> ${escapeHtml(syncedAt)}</div>
     </div>
     ${sevenDaySummary ? `<div style="font-size:12px;color:#334155;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:8px 14px;margin-bottom:18px;"><strong>7-Day Wearable Baseline:</strong> Avg BP ${escapeHtml(sevenDaySummary.avgSys)}/${escapeHtml(sevenDaySummary.avgDia)} mmHg • Avg HR ${escapeHtml(sevenDaySummary.avgHr)} bpm • Avg Steps ${escapeHtml(sevenDaySummary.avgSteps.toLocaleString())}/day</div>` : ''}

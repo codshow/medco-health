@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import AccessibleModal from './AccessibleModal';
+import { StethoscopeIcon, WatchIcon } from './Icons';
 
 const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:5001';
 
@@ -44,7 +45,6 @@ export default function TelehealthVideoModal({ session, vitals, onClose }) {
       }).catch(() => {});
 
     async function setupWebRTC() {
-      // 1. Acquire local camera/mic if available
       if (typeof navigator !== 'undefined' && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
@@ -64,7 +64,6 @@ export default function TelehealthVideoModal({ session, vitals, onClose }) {
         setMediaState('audio-standby');
       }
 
-      // 2. Initialize RTCPeerConnection if browser supports it
       if (typeof window !== 'undefined' && typeof window.RTCPeerConnection === 'function') {
         const pc = new window.RTCPeerConnection({
           iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
@@ -95,7 +94,6 @@ export default function TelehealthVideoModal({ session, vitals, onClose }) {
         };
       }
 
-      // 3. Subscribe to SSE signaling channel for this room
       if (typeof window !== 'undefined' && typeof window.EventSource === 'function') {
         evtSource = new window.EventSource(`${API_BASE}/api/events`);
         evtSource.addEventListener('webrtc_signal', async (e) => {
@@ -145,7 +143,6 @@ export default function TelehealthVideoModal({ session, vitals, onClose }) {
         });
       }
 
-      // 4. Announce room presence
       if (role === 'patient') {
         await sendSignal('room_joined', { patientName: session.patientName });
       } else {
@@ -198,20 +195,22 @@ export default function TelehealthVideoModal({ session, vitals, onClose }) {
   const secs = String(seconds % 60).padStart(2, '0');
 
   return (
-    <AccessibleModal title={`📹 WebRTC Telehealth (${role === 'doctor' ? 'Doctor View' : 'Patient View'})`} maxWidth="780px" onClose={onClose}>
+    <AccessibleModal title={`WebRTC Telehealth (${role === 'doctor' ? 'Doctor View' : 'Patient View'})`} maxWidth="780px" onClose={onClose}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
         <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
           Patient: <strong>{session.patientName}</strong> • {session.speciality} • Room: <strong>{roomId}</strong>
         </div>
-        <span style={{ background: 'var(--bg-emerald-soft)', color: '#10b981', padding: '4px 10px', borderRadius: '9999px', fontSize: '12px', fontWeight: 700 }}>
-          ● {peerConnected ? 'P2P Connected' : mediaState === 'live' ? 'Waiting for Peer' : 'Signaling Ready'} {mins}:{secs}
+        <span className="medco-status-chip online tabular-nums">
+          {peerConnected ? 'P2P Connected' : mediaState === 'live' ? 'Waiting for Peer' : 'Signaling Ready'} {mins}:{secs}
         </span>
       </div>
 
       <div className="medco-video-stage">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
-          <div style={{ background: 'rgba(15, 30, 27, 0.85)', border: '1px solid #1e3531', borderRadius: '12px', padding: '10px 14px', fontSize: '12px' }}>
-            <div style={{ color: '#10b981', fontWeight: 700, marginBottom: '2px' }}>⌚ Smartwatch Telemetry HUD</div>
+          <div className="tabular-nums" style={{ background: 'rgba(15, 23, 42, 0.88)', border: '1px solid #1e293b', borderRadius: '10px', padding: '10px 14px', fontSize: '12px' }}>
+            <div style={{ color: '#14b8a6', fontWeight: 700, marginBottom: '2px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <WatchIcon size={13} /> Smartwatch Telemetry HUD
+            </div>
             <div>BP: <strong>{vitals.systolic}/{vitals.diastolic} mmHg</strong> • HR: <strong>{vitals.heartRate} bpm</strong> • SpO2: <strong>{vitals.spo2}%</strong></div>
           </div>
 
@@ -221,10 +220,10 @@ export default function TelehealthVideoModal({ session, vitals, onClose }) {
               autoPlay
               muted
               playsInline
-              style={{ width: '150px', height: '100px', borderRadius: '10px', objectFit: 'cover', border: '2px solid #14b8a6', background: '#000' }}
+              style={{ width: '150px', height: '100px', borderRadius: '8px', objectFit: 'cover', border: '1.5px solid #14b8a6', background: '#000' }}
             />
           ) : (
-            <div style={{ background: 'rgba(15, 30, 27, 0.85)', border: '1px solid #1e3531', borderRadius: '10px', padding: '8px 12px', fontSize: '12px' }}>
+            <div style={{ background: 'rgba(15, 23, 42, 0.88)', border: '1px solid #1e293b', borderRadius: '8px', padding: '8px 12px', fontSize: '12px' }}>
               {camOff ? 'Camera Paused' : 'Local Camera Standby'}
             </div>
           )}
@@ -238,15 +237,15 @@ export default function TelehealthVideoModal({ session, vitals, onClose }) {
             style={{
               width: '100%',
               maxHeight: '210px',
-              borderRadius: '12px',
-              background: '#02080a',
+              borderRadius: '10px',
+              background: '#020617',
               display: peerConnected ? 'block' : 'none'
             }}
           />
           {!peerConnected && (
             <>
-              <div style={{ width: '68px', height: '68px', borderRadius: '50%', background: '#14b8a6', color: '#04120f', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '28px', marginBottom: '12px', fontWeight: 800 }}>
-                🩺
+              <div style={{ width: '64px', height: '64px', borderRadius: '50%', background: '#14b8a6', color: '#04120f', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: '12px' }}>
+                <StethoscopeIcon size={28} />
               </div>
               <div style={{ fontSize: '17px', fontWeight: 700 }}>
                 {role === 'doctor' ? `Connected to Room ${roomId} (${session.patientName})` : `MedCo ${session.speciality} Specialist`}
@@ -260,14 +259,14 @@ export default function TelehealthVideoModal({ session, vitals, onClose }) {
           )}
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'center', gap: '12px', flexWrap: 'wrap' }}>
-          <button className="medco-btn-secondary" style={{ borderRadius: '9999px', padding: '10px 18px', fontSize: '13px' }} onClick={toggleMic}>
+        <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <button className="medco-btn-secondary" style={{ padding: '9px 16px', fontSize: '12.5px' }} onClick={toggleMic}>
             {micMuted ? 'Unmute Mic' : 'Mute Mic'}
           </button>
-          <button className="medco-btn-secondary" style={{ borderRadius: '9999px', padding: '10px 18px', fontSize: '13px' }} onClick={toggleCam}>
+          <button className="medco-btn-secondary" style={{ padding: '9px 16px', fontSize: '12.5px' }} onClick={toggleCam}>
             {camOff ? 'Enable Video' : 'Pause Video'}
           </button>
-          <button className="medco-btn-primary" style={{ background: '#dc2626', color: '#fff', borderRadius: '9999px', padding: '10px 22px', fontSize: '13px' }} onClick={onClose}>
+          <button className="medco-btn-primary" style={{ background: '#dc2626', color: '#fff', padding: '9px 18px', fontSize: '12.5px' }} onClick={onClose}>
             End Consultation
           </button>
         </div>
