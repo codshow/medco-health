@@ -47,11 +47,14 @@ test('renders MedCo home hero, navigation views, and toggles dark theme', () => 
   expect(screen.getByRole('button', { name: /Light/i })).toBeInTheDocument();
 });
 
-test('navigates to 3D Live Vitals Dashboard, updates URL path, and closes SOS modal on Escape', () => {
+test('navigates to 3D Live Vitals Dashboard, starts disconnected by default, updates URL path, and closes SOS modal on Escape', () => {
   render(<App />);
   fireEvent.click(screen.getByRole('button', { name: /Vitals & Watch/i }));
   expect(screen.getByText(/3D Live Smartwatch Vitals Dashboard/i)).toBeInTheDocument();
   expect(screen.getByText(/Lead II Live ECG Telemetry/i)).toBeInTheDocument();
+  expect(screen.getByText(/No Wearable Paired/i)).toBeInTheDocument();
+  expect(screen.getByText(/No Watch Connected/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Start Demo Sync/i })).toBeInTheDocument();
   expect(window.location.pathname).toBe('/vitals');
 
   fireEvent.click(screen.getByRole('button', { name: /Emergency SOS/i }));

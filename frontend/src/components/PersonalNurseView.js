@@ -27,7 +27,8 @@ export default function PersonalNurseView({
   onBookDepartment,
   onToast
 }) {
-  const vitalsAlert = evaluateVitalsAlert(vitals);
+  const hasTelemetry = watchStatus.connected || watchStatus.disconnectedNotice || watchStatus.source === 'webhook';
+  const vitalsAlert = hasTelemetry ? evaluateVitalsAlert(vitals) : { isAbnormal: false, reasons: [], severity: 'normal', recommendedDept: null };
   const chatEndRef = useRef(null);
   const [listening, setListening] = useState(false);
 
@@ -95,10 +96,16 @@ export default function PersonalNurseView({
       >
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
           <WatchIcon size={15} />
-          <span>
-            <strong>Live Watch Context ({watchStatus.connected ? 'Active' : 'Baseline'}):</strong>{' '}
-            BP <strong>{vitals.systolic}/{vitals.diastolic} mmHg</strong> • HR <strong>{vitals.heartRate} bpm</strong> • SpO2 <strong>{vitals.spo2}%</strong>
-          </span>
+          {hasTelemetry ? (
+            <span>
+              <strong>Live Watch Context ({watchStatus.connected ? 'Active' : 'Last Synced'}):</strong>{' '}
+              BP <strong>{vitals.systolic}/{vitals.diastolic} mmHg</strong> • HR <strong>{vitals.heartRate} bpm</strong> • SpO2 <strong>{vitals.spo2}%</strong>
+            </span>
+          ) : (
+            <span>
+              <strong>Smartwatch Context:</strong> No watch connected (pair in Vitals &amp; Watch for live biometric correlation)
+            </span>
+          )}
         </div>
         {vitalsAlert.isAbnormal && (
           <button

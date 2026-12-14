@@ -117,27 +117,23 @@ function App() {
   const [activeVideoSession, setActiveVideoSession] = useState(null);
   const [activeCallRooms, setActiveCallRooms] = useState([]);
 
-  // Smartwatch Telemetry State (BLE GATT + Live Watch Simulation Fallback)
+  // Smartwatch Telemetry State (Offline by default until BLE paired, webhook received, or Demo Sync started)
   const [vitals, setVitals] = useState({
     heartRate: 72,
     systolic: 120,
     diastolic: 78,
     spo2: 98,
-    steps: 4280,
-    battery: 86,
-    source: 'simulation',
-    timestamp: new Date().toISOString()
+    steps: 0,
+    battery: null,
+    source: 'offline',
+    timestamp: null
   });
-  const [vitalsHistory, setVitalsHistory] = useState(() => [
-    { heartRate: 71, systolic: 118, diastolic: 76, spo2: 98, steps: 4210, source: 'simulation', timestamp: new Date(Date.now() - 180000).toISOString() },
-    { heartRate: 73, systolic: 121, diastolic: 79, spo2: 98, steps: 4245, source: 'simulation', timestamp: new Date(Date.now() - 90000).toISOString() },
-    { heartRate: 72, systolic: 120, diastolic: 78, spo2: 98, steps: 4280, source: 'simulation', timestamp: new Date().toISOString() }
-  ]);
+  const [vitalsHistory, setVitalsHistory] = useState([]);
   const [watchStatus, setWatchStatus] = useState({
     connected: false,
-    simulating: true,
-    source: 'simulation',
-    deviceName: 'MedCo Watch Sync',
+    simulating: false,
+    source: 'offline',
+    deviceName: 'No Smartwatch Paired',
     disconnectedNotice: false,
     error: null
   });
@@ -338,6 +334,14 @@ function App() {
         if (snapshot && snapshot.source === 'webhook') {
           setVitals(snapshot);
           setVitalsHistory((hist) => [...hist.slice(-29), snapshot]);
+          setWatchStatus({
+            connected: true,
+            simulating: false,
+            source: 'webhook',
+            deviceName: snapshot.deviceName || 'Wearable Webhook Bridge',
+            disconnectedNotice: false,
+            error: null
+          });
         }
       } catch (err) {
         // Ignore
@@ -391,6 +395,7 @@ function App() {
 
   // Consecutive Anomaly Escalation Watchdog (3+ consecutive spikes -> escalate + chime)
   useEffect(() => {
+    if (!watchStatus.connected) return;
     const check = evaluateVitalsAlert(vitals, profile?.thresholds);
     if (check.isAbnormal) {
       setConsecutiveAlerts((prev) => {
@@ -404,7 +409,7 @@ function App() {
     } else {
       setConsecutiveAlerts(0);
     }
-  }, [vitals, profile?.thresholds, addToast]);
+  }, [vitals, watchStatus.connected, profile?.thresholds, addToast]);
 
   // Live Smartwatch Telemetry Simulation Stream (fallback / demo mode)
   useEffect(() => {
@@ -539,22 +544,31 @@ function App() {
       }
       addToast(`Paired with ${result.deviceName} via BLE GATT.`, 'success');
     } catch (err) {
-      const msg = err.message || 'BLE pairing cancelled or unavailable. Live Watch Simulation remains available.';
-      setWatchStatus((prev) => ({ ...prev, error: msg }));
-      addToast('BLE device unavailable — Live Watch Simulation active.', 'warning');
+      const msg = err.message || 'BLE pairing cancelled or unavailable.';
+      setWatchStatus((prev) => ({ ...prev, error: `${msg} Pair a compatible watch, send via Wearable Webhook Bridge, or start Demo Sync manually.` }));
+      addToast('BLE smartwatch not connected.', 'warning');
     }
   };
 
   const handleToggleSimulation = () => {
     setWatchStatus((prev) => {
       const nextSim = !prev.simulating;
-      addToast(nextSim ? 'Live Watch Simulation started.' : 'Live Watch Simulation paused.', 'success');
+      if (nextSim) {
+        setVitals((v) => ({
+          ...v,
+          steps: v.steps || 4280,
+          battery: v.battery || 86,
+          source: 'simulation',
+          timestamp: new Date().toISOString()
+        }));
+      }
+      addToast(nextSim ? 'Demo Watch Sync started.' : 'Demo Watch Sync paused.', nextSim ? 'success' : 'warning');
       return {
         ...prev,
         simulating: nextSim,
         connected: nextSim,
-        source: 'simulation',
-        deviceName: 'MedCo Watch Sync',
+        source: nextSim ? 'simulation' : 'offline',
+        deviceName: nextSim ? 'MedCo Demo Simulator' : 'No Smartwatch Paired',
         disconnectedNotice: !nextSim,
         error: null
       };
@@ -927,7 +941,8 @@ function App() {
     setPendingSymptom(null);
     setAiLoading(true);
 
-    const localAnalysis = analyzeSymptomsLocally(combinedQuery, vitals, profile?.allergies || []);
+    const hasTelemetry = watchStatus.connected || watchStatus.disconnectedNotice || watchStatus.source === 'webhook';
+    const localAnalysis = analyzeSymptomsLocally(combinedQuery, hasTelemetry ? vitals : null, profile?.allergies || []);
 
     try {
       const res = await fetch(`${API_BASE}/api/assistant/chat`, {
@@ -936,7 +951,7 @@ function App() {
         body: JSON.stringify({
           message: combinedQuery,
           history: aiChat.slice(-6),
-          vitals
+          vitals: hasTelemetry ? vitals : null
         })
       });
       const data = await res.json();
@@ -1028,13 +1043,14 @@ function App() {
       ? `\n\nExtracted Markers:\n${biomarkers.map((b) => `• ${b.name}: ${b.value} (${b.status})`).join('\n')}`
       : '';
 
+    const hasTelemetry = watchStatus.connected || watchStatus.disconnectedNotice || watchStatus.source === 'webhook';
     setAiChat((prev) => [
       ...prev,
       { sender: 'user', text: `Uploaded lab report: ${file.name}` },
       {
         sender: 'ai',
         text: `Lab Report Analysis (${file.name}):\n\n${summary}${markerLines}`,
-        vitalsNote: `Smartwatch Cross-Check: BP ${vitals.systolic}/${vitals.diastolic} mmHg • HR ${vitals.heartRate} bpm`,
+        vitalsNote: hasTelemetry ? `Smartwatch Cross-Check: BP ${vitals.systolic}/${vitals.diastolic} mmHg • HR ${vitals.heartRate} bpm` : null,
         department: dept
       }
     ]);
@@ -1267,7 +1283,8 @@ function App() {
     setModalType(null);
   };
 
-  const heroAlert = evaluateVitalsAlert(vitals, profile?.thresholds);
+  const hasHeroTelemetry = watchStatus.connected || watchStatus.disconnectedNotice || watchStatus.source === 'webhook';
+  const heroAlert = hasHeroTelemetry ? evaluateVitalsAlert(vitals, profile?.thresholds) : { isAbnormal: false, reasons: [], severity: 'normal', recommendedDept: null };
   const heroInsights = computeWearableInsights(vitals);
   const pendingAlertsCount =
     refillRequests.filter((r) => r.status === 'Pending').length +
@@ -1397,21 +1414,25 @@ function App() {
             {/* Modern Live Clinical Telemetry Console */}
             <div className="medco-telemetry-console" onClick={() => navigateTo('vitals')} style={{ cursor: 'pointer' }} title="Open 3D Live Vitals Dashboard">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 700, color: '#14b8a6', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-                  <span className={`medco-pulse-dot ${heroAlert.isAbnormal ? 'alert' : ''}`} />
-                  Live Telemetry Stream
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 700, color: watchStatus.connected ? '#14b8a6' : '#94a3b8', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                  <span className={`medco-pulse-dot ${heroAlert.isAbnormal ? 'alert' : ''}`} style={{ opacity: watchStatus.connected ? 1 : 0.35, animation: watchStatus.connected ? undefined : 'none' }} />
+                  {watchStatus.connected ? 'Live Telemetry Stream' : 'Standby • No Watch Paired'}
                 </div>
-                <span className="tabular-nums" style={{ fontSize: '11px', color: '#94a3b8' }}>Battery {vitals.battery || 86}% • {watchStatus.source.toUpperCase()}</span>
+                <span className="tabular-nums" style={{ fontSize: '11px', color: '#94a3b8' }}>
+                  {hasHeroTelemetry ? `${vitals.battery ? `Battery ${vitals.battery}% • ` : ''}${watchStatus.source.toUpperCase()}` : 'Offline'}
+                </span>
               </div>
 
               <svg viewBox="0 0 360 58" style={{ width: '100%', height: '58px', marginBottom: '6px' }}>
                 <polyline
                   fill="none"
-                  stroke={heroAlert.isAbnormal ? '#ef4444' : '#14b8a6'}
+                  stroke={!watchStatus.connected ? '#475569' : heroAlert.isAbnormal ? '#ef4444' : '#14b8a6'}
                   strokeWidth="2.4"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  points="0,32 32,32 42,24 50,32 62,32 68,42 76,6 84,48 92,32 110,32 124,20 138,32 180,32 192,24 202,32 214,32 220,42 228,6 236,48 244,32 262,32 276,20 290,32 360,32"
+                  points={watchStatus.connected
+                    ? '0,32 32,32 42,24 50,32 62,32 68,42 76,6 84,48 92,32 110,32 124,20 138,32 180,32 192,24 202,32 214,32 220,42 228,6 236,48 244,32 262,32 276,20 290,32 360,32'
+                    : '0,32 360,32'}
                 />
               </svg>
 
@@ -1420,31 +1441,39 @@ function App() {
                   <div style={{ fontSize: '11px', color: '#94a3b8', display: 'flex', alignItems: 'center', gap: '5px' }}>
                     <HeartPulseIcon size={13} /> Heart Rate
                   </div>
-                  <div className="tabular-nums" style={{ fontSize: '28px', fontWeight: 800, marginTop: '4px', color: heroAlert.isAbnormal ? '#f87171' : '#f8fafc' }}>
-                    {vitals.heartRate} <span style={{ fontSize: '13px', fontWeight: 500, color: '#94a3b8' }}>bpm</span>
+                  <div className="tabular-nums" style={{ fontSize: '28px', fontWeight: 800, marginTop: '4px', color: !hasHeroTelemetry ? '#94a3b8' : heroAlert.isAbnormal ? '#f87171' : '#f8fafc' }}>
+                    {hasHeroTelemetry ? vitals.heartRate : '--'} <span style={{ fontSize: '13px', fontWeight: 500, color: '#94a3b8' }}>bpm</span>
                   </div>
                 </div>
                 <div className="medco-console-metric">
                   <div style={{ fontSize: '11px', color: '#94a3b8', display: 'flex', alignItems: 'center', gap: '5px' }}>
                     <ActivityIcon size={13} /> Blood Pressure
                   </div>
-                  <div className="tabular-nums" style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: heroAlert.isAbnormal ? '#f87171' : '#f8fafc' }}>
-                    {vitals.systolic}/{vitals.diastolic} <span style={{ fontSize: '12px', fontWeight: 500, color: '#94a3b8' }}>mmHg</span>
+                  <div className="tabular-nums" style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px', color: !hasHeroTelemetry ? '#94a3b8' : heroAlert.isAbnormal ? '#f87171' : '#f8fafc' }}>
+                    {hasHeroTelemetry ? `${vitals.systolic}/${vitals.diastolic}` : '--/--'} <span style={{ fontSize: '12px', fontWeight: 500, color: '#94a3b8' }}>mmHg</span>
                   </div>
                 </div>
                 <div className="medco-console-metric">
                   <div style={{ fontSize: '11px', color: '#94a3b8' }}>Oxygen Saturation</div>
-                  <div className="tabular-nums" style={{ fontSize: '22px', fontWeight: 700, marginTop: '4px' }}>{vitals.spo2}% SpO2</div>
+                  <div className="tabular-nums" style={{ fontSize: '22px', fontWeight: 700, marginTop: '4px', color: hasHeroTelemetry ? '#f8fafc' : '#94a3b8' }}>
+                    {hasHeroTelemetry ? `${vitals.spo2}%` : '--%'} SpO2
+                  </div>
                 </div>
                 <div className="medco-console-metric">
                   <div style={{ fontSize: '11px', color: '#94a3b8' }}>Readiness &amp; Activity</div>
-                  <div className="tabular-nums" style={{ fontSize: '20px', fontWeight: 700, marginTop: '4px' }}>{heroInsights.recoveryScore}/100 • {vitals.steps.toLocaleString()} steps</div>
+                  <div className="tabular-nums" style={{ fontSize: '20px', fontWeight: 700, marginTop: '4px', color: hasHeroTelemetry ? '#f8fafc' : '#94a3b8' }}>
+                    {hasHeroTelemetry ? `${heroInsights.recoveryScore}/100 • ${vitals.steps.toLocaleString()} steps` : 'Pair watch to sync'}
+                  </div>
                 </div>
               </div>
 
               <div style={{ marginTop: '14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', color: '#cbd5e1' }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                  {heroAlert.isAbnormal ? <><AlertIcon size={14} /> Elevated threshold flagged</> : 'Normal Sinus Baseline'}
+                  {!watchStatus.connected
+                    ? 'Awaiting smartwatch connection'
+                    : heroAlert.isAbnormal
+                    ? <><AlertIcon size={14} /> Elevated threshold flagged</>
+                    : 'Normal Sinus Baseline'}
                 </span>
                 <span style={{ color: '#14b8a6', fontWeight: 700 }}>Open 3D Vitals &amp; ECG →</span>
               </div>
@@ -1635,7 +1664,11 @@ function App() {
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, marginBottom: '4px' }}>
                 <WatchIcon size={15} /> Live Telemetry Snapshot for Paramedics
               </div>
-              BP: <strong>{vitals.systolic}/{vitals.diastolic} mmHg</strong> • HR: <strong>{vitals.heartRate} bpm</strong> • SpO2: <strong>{vitals.spo2}%</strong>
+              {hasHeroTelemetry ? (
+                <>BP: <strong>{vitals.systolic}/{vitals.diastolic} mmHg</strong> • HR: <strong>{vitals.heartRate} bpm</strong> • SpO2: <strong>{vitals.spo2}%</strong></>
+              ) : (
+                <span>No smartwatch telemetry synced yet</span>
+              )}
             </div>
           </div>
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
