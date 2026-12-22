@@ -221,6 +221,7 @@ test('connects split two-column patient authentication with role chooser, JWT se
 
   const userMentions = await screen.findAllByText(/Rahul Sharma/i);
   expect(userMentions.length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByRole('status', { name: /User greeting/i })).toHaveTextContent(/Welcome back,\s*Rahul Sharma/i);
   expect(JSON.parse(localStorage.getItem('medco_user_session')).token).toBe('patient-jwt-token');
   expect(screen.queryByRole('button', { name: /^Doctor Portal$/i })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: /Doctor Login/i })).toBeInTheDocument();
@@ -231,6 +232,18 @@ test('connects split two-column patient authentication with role chooser, JWT se
 
   fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
   expect(await screen.findByRole('button', { name: 'Log in' })).toBeInTheDocument();
+
+  // Newly registered user gets Good Morning/Afternoon/Evening greeting
+  fireEvent.click(screen.getByRole('button', { name: 'Sign up' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Patient/i }));
+  fireEvent.change(screen.getByLabelText(/Full Name \*/i), { target: { value: 'Anita Verma' } });
+  fireEvent.change(screen.getByLabelText(/Email Address \*/i), { target: { value: 'anita.new@medco.in' } });
+  fireEvent.change(screen.getByLabelText(/Create Password \*/i), { target: { value: 'StrongPass@123' } });
+  fireEvent.click(screen.getByRole('button', { name: /Create Account →/i }));
+
+  const newMentions = await screen.findAllByText(/Anita Verma/i);
+  expect(newMentions.length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByRole('status', { name: /User greeting/i })).toHaveTextContent(/(Good Morning|Good Afternoon|Good Evening|Welcome),\s*Anita Verma/i);
 });
 
 test('opens Payment Portal and hides Admin tab from non-admin users until owner email logs in', async () => {

@@ -353,6 +353,7 @@ function App() {
               name: data.user?.name || name,
               identifier: data.user?.identifier || email,
               role: data.role || roleHint,
+              isReturning: typeof data.is_new_user === 'boolean' ? !data.is_new_user : true,
               provider: 'Google',
               token: data.token || null
             };
@@ -362,8 +363,6 @@ function App() {
             }
             if (email === OWNER_ADMIN_EMAIL || authObj.role === 'admin') {
               setAdminAuth({ id: authObj.id, name: authObj.name, email, role: 'admin', token: data.token });
-              setCurrentView('admin');
-              pushViewHistory('admin');
             }
             addToast(`Signed in with Google as ${authObj.name}.`, 'success');
             return;
@@ -373,11 +372,9 @@ function App() {
         }
         if (active) {
           const localSocial = socialLoginStandalone({ provider: 'Google', identifier: email, name, role: roleHint });
-          setUserSession({ ...localSocial.user, provider: 'Google', token: null });
+          setUserSession({ ...localSocial.user, isReturning: !localSocial.isNew, provider: 'Google', token: null });
           if (email === OWNER_ADMIN_EMAIL || localSocial.user.role === 'admin') {
             setAdminAuth({ id: localSocial.user.id, name: localSocial.user.name, email, role: 'admin', token: null });
-            setCurrentView('admin');
-            pushViewHistory('admin');
           }
           addToast(`Signed in with Google as ${localSocial.user.name}.`, 'success');
         }
@@ -1553,7 +1550,7 @@ function App() {
     setAuthModalOpen(true);
   };
 
-  const applyAuthenticatedUser = (userObj, token, welcomeMsg) => {
+  const applyAuthenticatedUser = (userObj, token, welcomeMsg, isNewUser = false) => {
     const cleanEmail = String(userObj?.identifier || '').trim().toLowerCase();
     const isOwner = cleanEmail === OWNER_ADMIN_EMAIL;
     const resolvedRole = isOwner ? 'admin' : (userObj?.role === 'admin' ? 'patient' : (userObj?.role || selectedRole || 'patient'));
@@ -1563,6 +1560,7 @@ function App() {
       name: userObj?.name || cleanEmail,
       identifier: cleanEmail,
       role: resolvedRole,
+      isReturning: !isNewUser,
       provider: userObj?.provider || null,
       token: token || null
     };
@@ -1713,7 +1711,8 @@ function App() {
       applyAuthenticatedUser(
         { ...data.user, role: data.role || data.user?.role || selectedRole },
         data.token,
-        `Signed in via OTP as ${data.user?.name || clean}.`
+        `Signed in via OTP as ${data.user?.name || clean}.`,
+        typeof data.is_new_user === 'boolean' ? data.is_new_user : otpIsNewUser
       );
     } catch (err) {
       const verified = verifyOtpStandalone({ identifier: clean, otp: otpCode.trim(), name: authName.trim(), role: selectedRole });
@@ -1721,7 +1720,7 @@ function App() {
         setLoginError(verified.error);
         return;
       }
-      applyAuthenticatedUser(verified.user, null, `Signed in as ${verified.user.name}.`);
+      applyAuthenticatedUser(verified.user, null, `Signed in as ${verified.user.name}.`, Boolean(verified.isNew));
     } finally {
       setAuthLoading(false);
     }
@@ -1762,7 +1761,7 @@ function App() {
       const userObj = isDoctorLogin
         ? { id: 'doc-sharma', name: data.doctor.name, identifier: data.doctor.email, regId: data.doctor.regId, role: 'doctor' }
         : { ...data.user, role: data.role || data.user?.role || 'patient' };
-      applyAuthenticatedUser(userObj, data.token, `Signed in as ${userObj.name}.`);
+      applyAuthenticatedUser(userObj, data.token, `Signed in as ${userObj.name}.`, false);
     } catch (err) {
       const localRes = loginPasswordStandalone({ identifier: clean, password: authPassword });
       if (!localRes.ok) {
@@ -1774,7 +1773,7 @@ function App() {
         }
         return;
       }
-      applyAuthenticatedUser(localRes.user, null, `Signed in as ${localRes.user.name}.`);
+      applyAuthenticatedUser(localRes.user, null, `Signed in as ${localRes.user.name}.`, false);
     } finally {
       setAuthLoading(false);
     }
@@ -1812,7 +1811,8 @@ function App() {
       applyAuthenticatedUser(
         { ...data.user, role: data.role || 'patient' },
         data.token,
-        `Welcome ${cleanName}! Account created & signed in.`
+        `Welcome ${cleanName}! Account created & signed in.`,
+        true
       );
     } catch (err) {
       const localReg = registerStandalone({ name: cleanName, identifier: cleanEmail, password: authPassword, role: selectedRole });
@@ -1820,7 +1820,7 @@ function App() {
         setLoginError(localReg.error);
         return;
       }
-      applyAuthenticatedUser(localReg.user, null, `Welcome ${cleanName}! Account created & signed in.`);
+      applyAuthenticatedUser(localReg.user, null, `Welcome ${cleanName}! Account created & signed in.`, true);
     } finally {
       setAuthLoading(false);
     }
@@ -1847,10 +1847,20 @@ function App() {
           setLoginError(data?.error || 'Google sign-in failed.');
           return;
         }
-        applyAuthenticatedUser({ ...data.user, provider: 'Google' }, data.token, `Authenticated with Google as ${data.user?.name || name}.`);
+        applyAuthenticatedUser(
+          { ...data.user, provider: 'Google' },
+          data.token,
+          `Authenticated with Google as ${data.user?.name || name}.`,
+          Boolean(data.is_new_user)
+        );
       } catch (err) {
         const localSocial = socialLoginStandalone({ provider: 'Google', identifier: email, name, role: selectedRole });
-        applyAuthenticatedUser({ ...localSocial.user, provider: 'Google' }, null, `Authenticated with Google as ${localSocial.user.name}.`);
+        applyAuthenticatedUser(
+          { ...localSocial.user, provider: 'Google' },
+          null,
+          `Authenticated with Google as ${localSocial.user.name}.`,
+          Boolean(localSocial.isNew)
+        );
       } finally {
         setAuthLoading(false);
       }
@@ -2339,8 +2349,8 @@ function App() {
           <section className="medco-hero">
             <div>
               {userSession && sessionDisplayName && (
-                <div className="medco-hero-greeting" role="status">
-                  <span>{greeting || 'Welcome back'},</span>
+                <div className="medco-hero-greeting" role="status" aria-label="User greeting">
+                  <span>{userSession?.isReturning === false ? (greeting || 'Welcome') : 'Welcome back'},</span>
                   <strong>{sessionDisplayName}</strong>
                 </div>
               )}

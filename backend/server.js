@@ -326,6 +326,7 @@ async function createApp({ dbFile } = {}) {
 
     return res.status(201).json({
       success: true,
+      is_new_user: true,
       role: 'patient',
       user: { id: user.id, name: user.name, identifier: user.identifier, role: 'patient' },
       token
@@ -404,6 +405,7 @@ async function createApp({ dbFile } = {}) {
     }
 
     let user = await db.findUserByIdentifier(target);
+    const isNewUser = !user;
     const resolvedSeedRole = target === ADMIN_EMAIL ? 'admin' : 'patient';
 
     if (method === 'otp') {
@@ -460,6 +462,7 @@ async function createApp({ dbFile } = {}) {
 
     return res.json({
       success: true,
+      is_new_user: Boolean(isNewUser),
       role,
       user: { id: user?.id || target, name: user?.name || name || target, identifier: target, role, ...(user?.regId ? { regId: user.regId } : {}) },
       message: `Successfully authenticated ${target}`,

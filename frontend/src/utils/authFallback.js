@@ -150,6 +150,7 @@ export function socialLoginStandalone({ provider = 'Google', identifier, name, r
   const effectiveRole = clean === OWNER_ADMIN_EMAIL ? 'admin' : role;
   const accounts = readAccounts();
   let acc = accounts[clean];
+  const isNew = !acc;
   if (!acc) {
     acc = {
       id: `local-${Date.now()}`,
@@ -161,7 +162,7 @@ export function socialLoginStandalone({ provider = 'Google', identifier, name, r
     accounts[clean] = acc;
     writeAccounts(accounts);
   }
-  return { ok: true, user: { id: acc.id, name: acc.name, identifier: acc.identifier, role: clean === OWNER_ADMIN_EMAIL ? 'admin' : acc.role } };
+  return { ok: true, isNew, user: { id: acc.id, name: acc.name, identifier: acc.identifier, role: clean === OWNER_ADMIN_EMAIL ? 'admin' : acc.role } };
 }
 
 export function listStandaloneUsers() {
