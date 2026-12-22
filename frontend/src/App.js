@@ -2521,6 +2521,61 @@ function App() {
               </div>
             ))}
           </section>
+
+          {/* Ayushman Bharat PM-JAY & ABHA Showcase Section */}
+          <section style={{ maxWidth: '1280px', margin: '10px auto 44px auto', padding: '0 24px', width: '100%' }}>
+            <div className="medco-surface" style={{ padding: '22px', borderLeft: '4px solid #f59e0b' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '16px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+                  <img
+                    src="/images/ayushman-logo.png"
+                    alt="Ayushman Bharat PM-JAY Logo"
+                    style={{ width: '54px', height: '54px', objectFit: 'contain', borderRadius: '10px', background: '#ffffff', padding: '4px', border: '1px solid var(--border-color)' }}
+                  />
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: 'var(--text-heading)' }}>
+                        Ayushman Bharat (PM-JAY &amp; ABHA Cashless Portal)
+                      </h2>
+                      <span className="medco-status-chip online">₹5,00,000 Annual Family Cover</span>
+                    </div>
+                    <p style={{ margin: '4px 0 0 0', fontSize: '13.5px', color: 'var(--text-secondary)' }}>
+                      Link your 14-digit ABHA Health ID or PM-JAY Golden Card for <strong>₹0 cashless consultations &amp; care plans</strong>.
+                      {profile?.abhaNumber ? ` Linked ABHA: ${profile.abhaNumber}` : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="medco-btn-secondary"
+                    onClick={() => navigateTo('prescriptions')}
+                  >
+                    Link ABHA / Ayushman ID →
+                  </button>
+                  <button
+                    type="button"
+                    className="medco-btn-primary"
+                    onClick={() => {
+                      setPaymentMethod('pmjay');
+                      navigateTo('payments');
+                    }}
+                  >
+                    Claim ₹0 Cashless (PM-JAY) →
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ borderRadius: '12px', overflow: 'hidden', border: '1px solid var(--border-color)', background: '#ffffff' }}>
+                <img
+                  src="/images/ayushman-banner.jpg"
+                  alt="Ayushman Bharat Pradhan Mantri Jan Arogya Yojana (PM-JAY) Banner"
+                  style={{ width: '100%', maxHeight: '340px', objectFit: 'cover', objectPosition: 'center', display: 'block' }}
+                />
+              </div>
+            </div>
+          </section>
         </>
       )}
 

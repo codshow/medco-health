@@ -322,6 +322,11 @@ test('supports Ayushman Bharat ABHA ID linking and PM-JAY ₹0 cashless payment 
   global.fetch = jest.fn(() => Promise.reject(new Error('offline')));
   render(<App />);
 
+  // Home page displays Ayushman Bharat PM-JAY banner & official logo prominently
+  expect(screen.getByText(/Ayushman Bharat \(PM-JAY & ABHA Cashless Portal\)/i)).toBeInTheDocument();
+  expect(screen.getByAltText(/Ayushman Bharat Pradhan Mantri Jan Arogya Yojana/i)).toHaveAttribute('src', '/images/ayushman-banner.jpg');
+  expect(screen.getByAltText(/Ayushman Bharat PM-JAY Logo/i)).toHaveAttribute('src', '/images/ayushman-logo.png');
+
   // Link ABHA & PM-JAY ID in My Records & Rx
   fireEvent.click(screen.getByRole('button', { name: /My Records & Rx/i }));
   expect(screen.getByText(/Ayushman Bharat \(ABHA Health ID & PM-JAY Cover\)/i)).toBeInTheDocument();

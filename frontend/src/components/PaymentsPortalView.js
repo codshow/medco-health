@@ -604,6 +604,24 @@ export default function PaymentsPortalView({
             <button type="submit" disabled={processing} className="medco-btn-primary" style={{ width: '100%' }}>
               {processing ? 'Verifying Signature...' : `Proceed to Pay ₹${checkoutAmount}`} <ArrowRightIcon size={15} />
             </button>
+
+            <button
+              type="button"
+              disabled={processing}
+              className="medco-btn-secondary"
+              style={{ width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '8px', borderColor: '#f59e0b' }}
+              onClick={() => {
+                if (!billingEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(billingEmail.trim())) {
+                  if (onToast) onToast('Enter a valid email address for receipt delivery.', 'error');
+                  return;
+                }
+                onSelectMethod('pmjay');
+                setGatewayModalOpen(true);
+              }}
+            >
+              <img src="/images/ayushman-logo.png" alt="Ayushman Bharat PM-JAY" style={{ width: '20px', height: '20px', objectFit: 'contain' }} />
+              <span>Pay ₹0 with Ayushman Bharat (PM-JAY Cashless)</span>
+            </button>
           </form>
         </div>
 
@@ -848,7 +866,10 @@ export default function PaymentsPortalView({
                 {paymentMethod === 'pmjay' && (
                   <div style={{ background: 'var(--bg-emerald-soft)', padding: '14px', borderRadius: '12px', border: '1px solid var(--bg-accent)', display: 'grid', gap: '10px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: '13px', color: 'var(--text-heading)' }}>Ayushman Bharat PM-JAY Cashless</strong>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <img src="/images/ayushman-logo.png" alt="Ayushman Bharat" style={{ width: '26px', height: '26px', objectFit: 'contain', background: '#fff', borderRadius: '6px', padding: '2px' }} />
+                        <strong style={{ fontSize: '13px', color: 'var(--text-heading)' }}>Ayushman Bharat PM-JAY Cashless</strong>
+                      </div>
                       <span className="medco-status-chip online">₹5,00,000 Family Cover</span>
                     </div>
                     <div>

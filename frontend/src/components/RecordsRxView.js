@@ -153,19 +153,26 @@ export default function RecordsRxView({
       {/* Ayushman Bharat (ABHA & PM-JAY Cashless) Card */}
       <div className="medco-surface" style={{ padding: '18px 20px', marginBottom: '22px', borderLeft: '4px solid #f59e0b' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: editingAyushman ? '14px' : 0 }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ fontWeight: 800, fontSize: '14.5px', color: 'var(--text-heading)' }}>
-                Ayushman Bharat (ABHA Health ID &amp; PM-JAY Cover)
-              </span>
-              <span className={`medco-status-chip ${profile?.abhaNumber || profile?.pmjayBeneficiaryId ? 'online' : 'warn'}`}>
-                {profile?.abhaNumber || profile?.pmjayBeneficiaryId ? 'Linked • Cashless Ready' : 'Not Linked'}
-              </span>
-            </div>
-            <div className="tabular-nums" style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>
-              ABHA No: <strong>{profile?.abhaNumber || 'Not linked'}</strong> • ABHA Address:{' '}
-              <strong>{profile?.abhaAddress || 'Not set'}</strong> • PM-JAY Family ID:{' '}
-              <strong>{profile?.pmjayBeneficiaryId || 'Add card for ₹0 cashless billing'}</strong>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+            <img
+              src="/images/ayushman-logo.png"
+              alt="Ayushman Bharat Logo"
+              style={{ width: '44px', height: '44px', objectFit: 'contain', borderRadius: '8px', background: '#ffffff', padding: '3px', border: '1px solid var(--border-color)' }}
+            />
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 800, fontSize: '14.5px', color: 'var(--text-heading)' }}>
+                  Ayushman Bharat (ABHA Health ID &amp; PM-JAY Cover)
+                </span>
+                <span className={`medco-status-chip ${profile?.abhaNumber || profile?.pmjayBeneficiaryId ? 'online' : 'warn'}`}>
+                  {profile?.abhaNumber || profile?.pmjayBeneficiaryId ? 'Linked • Cashless Ready' : 'Not Linked'}
+                </span>
+              </div>
+              <div className="tabular-nums" style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                ABHA No: <strong>{profile?.abhaNumber || 'Not linked'}</strong> • ABHA Address:{' '}
+                <strong>{profile?.abhaAddress || 'Not set'}</strong> • PM-JAY Family ID:{' '}
+                <strong>{profile?.pmjayBeneficiaryId || 'Add card for ₹0 cashless billing'}</strong>
+              </div>
             </div>
           </div>
           <button type="button" className="medco-btn-secondary" style={{ padding: '7px 14px', fontSize: '12px' }} onClick={() => setEditingAyushman((v) => !v)}>
