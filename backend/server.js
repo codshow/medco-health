@@ -810,11 +810,39 @@ async function createApp({ dbFile } = {}) {
 
   app.post('/api/payments/create-order', (req, res) => {
     const { amount, bookingMeta } = req.body || {};
-    if (!amount || Number(amount) <= 0) {
+    const isPmjay = Boolean(bookingMeta?.pmjayClaim) && Number(amount) === 0;
+    if (!isPmjay && (!amount || Number(amount) <= 0)) {
       return res.status(400).json({ success: false, error: 'Valid positive amount is required.' });
     }
-    const order = createPaymentOrder({ amountInr: amount, bookingMeta });
+    const order = createPaymentOrder({ amountInr: isPmjay ? 0 : amount, bookingMeta });
     res.json({ success: true, order });
+  });
+
+  app.post('/api/ayushman/verify', async (req, res) => {
+    const { abhaNumber = '', abhaAddress = '', pmjayCardId = '', beneficiaryName = 'MedCo Patient' } = req.body || {};
+    const digits = String(abhaNumber || '').replace(/\D/g, '');
+    const cleanCard = String(pmjayCardId || '').trim().toUpperCase();
+    if (digits.length > 0 && digits.length !== 14) {
+      return res.status(400).json({ success: false, error: 'ABHA Number must be 14 digits (XX-XXXX-XXXX-XXXX).' });
+    }
+    if (!digits && cleanCard.length < 6) {
+      return res.status(400).json({ success: false, error: 'Enter a 14-digit ABHA Number or PM-JAY Family/Card ID (min 6 chars).' });
+    }
+    const formattedAbha = digits.length === 14
+      ? `${digits.slice(0, 2)}-${digits.slice(2, 6)}-${digits.slice(6, 10)}-${digits.slice(10, 14)}`
+      : '';
+    return res.json({
+      success: true,
+      verified: true,
+      scheme: 'Ayushman Bharat PM-JAY (₹5,00,000 Annual Family Cover)',
+      mode: 'ABDM Academic Sandbox',
+      beneficiaryName,
+      abhaNumber: formattedAbha,
+      abhaAddress: String(abhaAddress || '').trim().toLowerCase(),
+      pmjayCardId: cleanCard || (formattedAbha ? `PMJAY-${digits.slice(-6)}` : ''),
+      eligible: true,
+      coverLimitInr: 500000
+    });
   });
 
   app.post('/api/payments/verify', async (req, res) => {
@@ -845,7 +873,8 @@ async function createApp({ dbFile } = {}) {
     }
 
     const payerEmail = String(email || req.user?.identifier || '').trim().toLowerCase();
-    const numericAmount = Number(amount) || 399;
+    const isPmjay = String(method || '').toLowerCase() === 'pmjay';
+    const numericAmount = isPmjay ? 0 : (Number(amount) || 399);
     const paymentRecord = {
       id: `PAYREC-${Date.now()}`,
       invoiceNo: `INV-MC-${Math.floor(100000 + Math.random() * 900000)}`,
@@ -858,7 +887,9 @@ async function createApp({ dbFile } = {}) {
       category: category || 'Consultation',
       amount: numericAmount,
       method: String(method || 'upi').toUpperCase(),
-      status: 'Paid',
+      pmjayCardId: req.body?.pmjayCardId || null,
+      abhaNumber: req.body?.abhaNumber || null,
+      status: isPmjay ? 'PM-JAY Cashless Approved' : 'Paid',
       bookingId: bookingId ? String(bookingId) : null,
       createdAt: new Date().toISOString()
     };
@@ -875,18 +906,23 @@ async function createApp({ dbFile } = {}) {
     const targetEmail = isValidEmail(payerEmail) ? payerEmail : ADMIN_EMAIL;
     dispatchEmail({
       to: targetEmail,
-      subject: `Order Confirmed (${orderId}) — MedCo Receipt ${paymentRecord.invoiceNo} (₹${numericAmount})`,
+      subject: isPmjay
+        ? `Ayushman PM-JAY Cashless Approved (${orderId}) — ${paymentRecord.invoiceNo}`
+        : `Order Confirmed (${orderId}) — MedCo Receipt ${paymentRecord.invoiceNo} (₹${numericAmount})`,
       eventType: 'PAYMENT_VERIFIED',
-      title: 'Order Confirmed & Payment Verified',
+      title: isPmjay ? 'Ayushman Bharat PM-JAY Cashless Claim Approved' : 'Order Confirmed & Payment Verified',
       preheader: `Invoice ${paymentRecord.invoiceNo} • ${orderId}`,
       bodyLines: [
-        `Thank you ${paymentRecord.patientName}. Your HMAC-verified payment of ₹${numericAmount} has been processed cleanly and confirmed.`
+        isPmjay
+          ? `Hello ${paymentRecord.patientName}, your Ayushman Bharat PM-JAY cashless claim (${req.body?.pmjayCardId || 'Verified Card'}) for ${paymentRecord.description} was approved with ₹0 patient co-pay.`
+          : `Thank you ${paymentRecord.patientName}. Your HMAC-verified payment of ₹${numericAmount} has been processed cleanly and confirmed.`
       ],
       highlights: [
         { label: 'Invoice Number', value: paymentRecord.invoiceNo },
         { label: 'Service', value: paymentRecord.description },
-        { label: 'Amount Paid', value: `₹${numericAmount}` },
+        { label: isPmjay ? 'Patient Co-Pay' : 'Amount Paid', value: isPmjay ? '₹0 (PM-JAY Cashless)' : `₹${numericAmount}` },
         { label: 'Payment Method', value: paymentRecord.method },
+        ...(req.body?.pmjayCardId ? [{ label: 'PM-JAY / ABHA ID', value: String(req.body.pmjayCardId) }] : []),
         { label: 'Order / Txn ID', value: `${orderId} / ${paymentId}` }
       ],
       db,

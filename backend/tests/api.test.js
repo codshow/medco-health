@@ -300,6 +300,33 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.equal(dualNotifyRes.status, 200);
     assert.deepEqual(dualNotifyRes.json.emailedTo, ['testpatient@medco.in', 'kumarishav1456@gmail.com']);
 
+    const abhaVerifyRes = await requestApp(app, 'POST', '/api/ayushman/verify', {
+      body: { abhaNumber: '91482173901248', abhaAddress: 'rahul@abdm', pmjayCardId: 'PMJAY-WB-2026-8419' }
+    });
+    assert.equal(abhaVerifyRes.status, 200);
+    assert.equal(abhaVerifyRes.json.eligible, true);
+    assert.equal(abhaVerifyRes.json.abhaNumber, '91-4821-7390-1248');
+
+    const pmjayOrderRes = await requestApp(app, 'POST', '/api/payments/create-order', {
+      body: { amount: 0, bookingMeta: { pmjayClaim: true } }
+    });
+    assert.equal(pmjayOrderRes.status, 200);
+    const pmjayPayId = 'pay_pmjay_001';
+    const pmjayVerifyRes = await requestApp(app, 'POST', '/api/payments/verify', {
+      body: {
+        orderId: pmjayOrderRes.json.order.orderId,
+        paymentId: pmjayPayId,
+        signature: generatePaymentSignature(pmjayOrderRes.json.order.orderId, pmjayPayId),
+        amount: 0,
+        method: 'pmjay',
+        pmjayCardId: 'PMJAY-WB-2026-8419',
+        email: 'testpatient@medco.in'
+      }
+    });
+    assert.equal(pmjayVerifyRes.status, 200);
+    assert.equal(pmjayVerifyRes.json.payment.amount, 0);
+    assert.equal(pmjayVerifyRes.json.payment.status, 'PM-JAY Cashless Approved');
+
     const overviewRes = await requestApp(app, 'GET', '/api/admin/overview', {
       headers: { Authorization: `Bearer ${adminToken}` }
     });

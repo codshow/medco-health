@@ -22,10 +22,16 @@ export default function RecordsRxView({
 }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [editingProfile, setEditingProfile] = useState(false);
+  const [editingAyushman, setEditingAyushman] = useState(false);
   const [profileForm, setProfileForm] = useState({
     bloodGroup: profile?.bloodGroup || 'O+',
     allergiesText: (profile?.allergies || []).join(', '),
     emergencyContact: profile?.emergencyContact || ''
+  });
+  const [ayushmanForm, setAyushmanForm] = useState({
+    abhaNumber: profile?.abhaNumber || '',
+    abhaAddress: profile?.abhaAddress || '',
+    pmjayBeneficiaryId: profile?.pmjayBeneficiaryId || ''
   });
   const [rescheduleTarget, setRescheduleTarget] = useState(null);
   const [rescheduleDate, setRescheduleDate] = useState('');
@@ -58,6 +64,24 @@ export default function RecordsRxView({
       emergencyContact: profileForm.emergencyContact
     });
     setEditingProfile(false);
+  };
+
+  const handleAyushmanSubmit = (e) => {
+    e.preventDefault();
+    const digits = String(ayushmanForm.abhaNumber || '').replace(/\D/g, '');
+    if (digits.length > 0 && digits.length !== 14) {
+      if (onToast) onToast('ABHA Number must be 14 digits (XX-XXXX-XXXX-XXXX).', 'warning');
+      return;
+    }
+    const formattedAbha = digits.length === 14
+      ? `${digits.slice(0, 2)}-${digits.slice(2, 6)}-${digits.slice(6, 10)}-${digits.slice(10, 14)}`
+      : '';
+    onSaveProfile({
+      abhaNumber: formattedAbha,
+      abhaAddress: ayushmanForm.abhaAddress.trim().toLowerCase(),
+      pmjayBeneficiaryId: ayushmanForm.pmjayBeneficiaryId.trim().toUpperCase()
+    });
+    setEditingAyushman(false);
   };
 
   const handleRescheduleSubmit = (e) => {
@@ -121,6 +145,65 @@ export default function RecordsRxView({
             </div>
             <div style={{ display: 'flex', alignItems: 'flex-end' }}>
               <button type="submit" className="medco-btn-primary" style={{ width: '100%' }}>Save Clinical Profile</button>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {/* Ayushman Bharat (ABHA & PM-JAY Cashless) Card */}
+      <div className="medco-surface" style={{ padding: '18px 20px', marginBottom: '22px', borderLeft: '4px solid #f59e0b' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: editingAyushman ? '14px' : 0 }}>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span style={{ fontWeight: 800, fontSize: '14.5px', color: 'var(--text-heading)' }}>
+                Ayushman Bharat (ABHA Health ID &amp; PM-JAY Cover)
+              </span>
+              <span className={`medco-status-chip ${profile?.abhaNumber || profile?.pmjayBeneficiaryId ? 'online' : 'warn'}`}>
+                {profile?.abhaNumber || profile?.pmjayBeneficiaryId ? 'Linked • Cashless Ready' : 'Not Linked'}
+              </span>
+            </div>
+            <div className="tabular-nums" style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+              ABHA No: <strong>{profile?.abhaNumber || 'Not linked'}</strong> • ABHA Address:{' '}
+              <strong>{profile?.abhaAddress || 'Not set'}</strong> • PM-JAY Family ID:{' '}
+              <strong>{profile?.pmjayBeneficiaryId || 'Add card for ₹0 cashless billing'}</strong>
+            </div>
+          </div>
+          <button type="button" className="medco-btn-secondary" style={{ padding: '7px 14px', fontSize: '12px' }} onClick={() => setEditingAyushman((v) => !v)}>
+            {editingAyushman ? 'Cancel' : 'Link ABHA / PM-JAY ID'}
+          </button>
+        </div>
+
+        {editingAyushman && (
+          <form onSubmit={handleAyushmanSubmit} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', paddingTop: '12px', borderTop: '1px solid var(--border-color)' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>14-Digit ABHA Number</label>
+              <input
+                className="medco-input tabular-nums"
+                value={ayushmanForm.abhaNumber}
+                onChange={(e) => setAyushmanForm({ ...ayushmanForm, abhaNumber: e.target.value })}
+                placeholder="91-4821-7390-1248"
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>ABHA Address</label>
+              <input
+                className="medco-input"
+                value={ayushmanForm.abhaAddress}
+                onChange={(e) => setAyushmanForm({ ...ayushmanForm, abhaAddress: e.target.value })}
+                placeholder="yourname@abdm"
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>PM-JAY Card / Ration ID</label>
+              <input
+                className="medco-input tabular-nums"
+                value={ayushmanForm.pmjayBeneficiaryId}
+                onChange={(e) => setAyushmanForm({ ...ayushmanForm, pmjayBeneficiaryId: e.target.value })}
+                placeholder="PMJAY-WB-2026-8419"
+              />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+              <button type="submit" className="medco-btn-primary" style={{ width: '100%' }}>Verify &amp; Save Ayushman ID</button>
             </div>
           </form>
         )}

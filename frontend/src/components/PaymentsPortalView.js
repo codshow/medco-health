@@ -274,6 +274,7 @@ export default function PaymentsPortalView({
   latestConfirmedOrder,
   processing,
   userSession,
+  profile,
   onToast
 }) {
   const defaultEmail = typeof userSession === 'object' ? userSession?.identifier || '' : userSession || '';
@@ -295,6 +296,14 @@ export default function PaymentsPortalView({
   const [cardHolder, setCardHolder] = useState(defaultName || 'Rahul Sharma');
   const [bankName, setBankName] = useState('HDFC Bank');
   const [walletName, setWalletName] = useState('Amazon Pay');
+  const [pmjayCardId, setPmjayCardId] = useState(profile?.pmjayBeneficiaryId || 'PMJAY-WB-2026-8419');
+  const [abhaNumber, setAbhaNumber] = useState(profile?.abhaNumber || '');
+  const [pmjayScheme, setPmjayScheme] = useState('National Health Authority PM-JAY (₹5L Cover)');
+
+  useEffect(() => {
+    if (profile?.pmjayBeneficiaryId) setPmjayCardId(profile.pmjayBeneficiaryId);
+    if (profile?.abhaNumber) setAbhaNumber(profile.abhaNumber);
+  }, [profile?.pmjayBeneficiaryId, profile?.abhaNumber]);
 
   useEffect(() => {
     if (defaultName) {
@@ -357,7 +366,15 @@ export default function PaymentsPortalView({
         return;
       }
     }
+    if (paymentMethod === 'pmjay') {
+      const abhaDigits = abhaNumber.replace(/\D/g, '');
+      if (pmjayCardId.trim().length < 6 && abhaDigits.length !== 14) {
+        if (onToast) onToast('Enter a valid PM-JAY Card / Family ID (min 6 chars) or 14-digit ABHA Number.', 'error');
+        return;
+      }
+    }
 
+    const isPmjay = paymentMethod === 'pmjay';
     const cardDigits = cardNumber.replace(/\D/g, '');
     const paymentDetail =
       paymentMethod === 'upi'
@@ -366,28 +383,34 @@ export default function PaymentsPortalView({
         ? `Card (•••• ${cardDigits.slice(-4) || '4242'})`
         : paymentMethod === 'netbanking'
         ? `NetBanking (${bankName})`
+        : paymentMethod === 'pmjay'
+        ? `Ayushman PM-JAY (${pmjayCardId.trim() || abhaNumber.trim()})`
         : `Wallet (${walletName})`;
 
     if (activeMode === 'booking') {
       await onCompleteBookingPayment({
         email: billingEmail.trim(),
         patientName: currentBooking.patientName || billingName.trim(),
-        finalAmount: checkoutAmount,
+        finalAmount: isPmjay ? 0 : checkoutAmount,
         baseAmount,
-        discountAmount,
-        promoCode: appliedPromo?.code || null,
+        discountAmount: isPmjay ? baseAmount : discountAmount,
+        promoCode: isPmjay ? 'PMJAY-CASHLESS' : (appliedPromo?.code || null),
         paymentDetail,
+        pmjayCardId: isPmjay ? pmjayCardId.trim() : null,
+        abhaNumber: isPmjay ? abhaNumber.trim() : null,
         serviceNotes: `Scheduled ${currentBooking.visitMode || 'Telehealth'} on ${currentBooking.date || 'Upcoming'} (${currentBooking.timeSlot || 'Slot'})`
       });
     } else {
       await onDirectCheckout({
-        pkg: { ...selectedPkg, price: checkoutAmount, basePrice: baseAmount },
+        pkg: { ...selectedPkg, price: isPmjay ? 0 : checkoutAmount, basePrice: baseAmount },
         patientName: billingName.trim() || 'MedCo Patient',
         email: billingEmail.trim(),
         method: paymentMethod,
-        promoCode: appliedPromo?.code || null,
-        discountAmount,
-        paymentDetail
+        promoCode: isPmjay ? 'PMJAY-CASHLESS' : (appliedPromo?.code || null),
+        discountAmount: isPmjay ? baseAmount : discountAmount,
+        paymentDetail,
+        pmjayCardId: isPmjay ? pmjayCardId.trim() : null,
+        abhaNumber: isPmjay ? abhaNumber.trim() : null
       });
     }
     setGatewayModalOpen(false);
@@ -667,7 +690,7 @@ export default function PaymentsPortalView({
                   MedCo Trusted Pay
                 </div>
                 <div style={{ fontSize: '30px', fontWeight: 800, color: '#ffffff', marginTop: '6px' }} className="tabular-nums">
-                  ₹{checkoutAmount}
+                  {paymentMethod === 'pmjay' ? '₹0 (PM-JAY)' : `₹${checkoutAmount}`}
                 </div>
                 <div style={{ fontSize: '13px', color: '#cbd5e1', marginTop: '4px' }}>{checkoutTitle}</div>
 
@@ -698,12 +721,13 @@ export default function PaymentsPortalView({
                 Complete Order Checkout
               </h3>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px', marginBottom: '16px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(76px, 1fr))', gap: '6px', marginBottom: '16px' }}>
                 {[
                   { id: 'upi', label: 'UPI / QR' },
                   { id: 'card', label: 'Card' },
                   { id: 'netbanking', label: 'NetBank' },
-                  { id: 'wallet', label: 'Wallet' }
+                  { id: 'wallet', label: 'Wallet' },
+                  { id: 'pmjay', label: 'PM-JAY' }
                 ].map((m) => (
                   <button
                     key={m.id}
@@ -821,8 +845,52 @@ export default function PaymentsPortalView({
                   </div>
                 )}
 
+                {paymentMethod === 'pmjay' && (
+                  <div style={{ background: 'var(--bg-emerald-soft)', padding: '14px', borderRadius: '12px', border: '1px solid var(--bg-accent)', display: 'grid', gap: '10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '13px', color: 'var(--text-heading)' }}>Ayushman Bharat PM-JAY Cashless</strong>
+                      <span className="medco-status-chip online">₹5,00,000 Family Cover</span>
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, marginBottom: '4px' }}>PM-JAY Card / Ration Family ID *</label>
+                      <input
+                        className="medco-input tabular-nums"
+                        value={pmjayCardId}
+                        onChange={(e) => setPmjayCardId(e.target.value)}
+                        placeholder="e.g. PMJAY-WB-2026-8419"
+                      />
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, marginBottom: '4px' }}>14-Digit ABHA Number (Optional)</label>
+                        <input
+                          className="medco-input tabular-nums"
+                          value={abhaNumber}
+                          onChange={(e) => setAbhaNumber(e.target.value)}
+                          placeholder="91-XXXX-XXXX-XXXX"
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, marginBottom: '4px' }}>State Scheme</label>
+                        <select className="medco-select" value={pmjayScheme} onChange={(e) => setPmjayScheme(e.target.value)}>
+                          <option value="National Health Authority PM-JAY (₹5L Cover)">NHA PM-JAY (All India)</option>
+                          <option value="West Bengal Swasthya Sathi / PM-JAY">WB Swasthya Sathi / PM-JAY</option>
+                          <option value="State Senior Citizen Vaya Vandana">Ayushman Vaya Vandana (70+)</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                      Academic Sandbox Verification: Eligible cardholders receive <strong>100% cashless waiver (₹0 Patient Co-Pay)</strong> and a verified PM-JAY claim invoice.
+                    </div>
+                  </div>
+                )}
+
                 <button type="submit" disabled={processing} className="medco-btn-primary medco-auth-submit-full">
-                  {processing ? 'Authorizing & Sending Dual Email...' : `Pay ₹${checkoutAmount} Now →`}
+                  {processing
+                    ? 'Authorizing & Sending Dual Email...'
+                    : paymentMethod === 'pmjay'
+                    ? 'Claim ₹0 Cashless Cover (PM-JAY) →'
+                    : `Pay ₹${checkoutAmount} Now →`}
                 </button>
               </form>
             </div>

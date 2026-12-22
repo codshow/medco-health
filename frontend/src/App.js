@@ -1026,7 +1026,9 @@ function App() {
 
     const payerEmail = billingMeta.email || currentBooking.contact || sessionIdentifier || 'patient@medco.in';
     const payerName = billingMeta.patientName || currentBooking.patientName;
-    const finalAmount = Number(billingMeta.finalAmount) || currentBooking.fee || 399;
+    const isPmjay = billingMeta.finalAmount === 0 || Boolean(billingMeta.pmjayCardId);
+    const finalAmount = isPmjay ? 0 : (Number(billingMeta.finalAmount) || currentBooking.fee || 399);
+    const effectiveMethod = isPmjay ? 'pmjay' : paymentMethod;
 
     try {
       const verifyRes = await fetch(`${API_BASE}/api/payments/verify`, {
@@ -1040,7 +1042,9 @@ function App() {
           amount: finalAmount,
           description: `${currentBooking.selectedDoctor} (${currentBooking.speciality})${billingMeta.promoCode ? ` • ${billingMeta.promoCode}` : ''}`,
           category: 'Consultation',
-          method: paymentMethod,
+          method: effectiveMethod,
+          pmjayCardId: billingMeta.pmjayCardId || null,
+          abhaNumber: billingMeta.abhaNumber || null,
           patientName: payerName,
           email: payerEmail,
           bookingId: currentBooking.id
@@ -1052,9 +1056,11 @@ function App() {
     } catch (err) {
       logStandaloneEmail({
         to: payerEmail,
-        subject: `Order Confirmed (${currentBooking.orderId}) — MedCo Receipt (₹${finalAmount})`,
+        subject: isPmjay
+          ? `Ayushman PM-JAY Cashless Approved (${currentBooking.orderId})`
+          : `Order Confirmed (${currentBooking.orderId}) — MedCo Receipt (₹${finalAmount})`,
         eventType: 'PAYMENT_VERIFIED',
-        summary: `Consultation paid via ${String(paymentMethod || 'upi').toUpperCase()}`
+        summary: isPmjay ? `PM-JAY cashless consultation (${billingMeta.pmjayCardId || 'Verified Card'})` : `Consultation paid via ${String(effectiveMethod).toUpperCase()}`
       });
     }
 
@@ -1076,14 +1082,16 @@ function App() {
         description: `${currentBooking.selectedDoctor} (${currentBooking.speciality})`,
         category: 'Consultation',
         amount: finalAmount,
-        method: String(paymentMethod || 'upi').toUpperCase(),
-        status: 'Paid',
+        method: String(effectiveMethod).toUpperCase(),
+        status: isPmjay ? 'PM-JAY Cashless Approved' : 'Paid',
         createdAt: new Date().toISOString()
       }),
       baseAmount: Number(billingMeta.baseAmount) || currentBooking.fee || finalAmount,
       discountAmount: Number(billingMeta.discountAmount) || 0,
       promoCode: billingMeta.promoCode || null,
-      paymentDetail: billingMeta.paymentDetail || String(paymentMethod || 'upi').toUpperCase(),
+      paymentDetail: billingMeta.paymentDetail || String(effectiveMethod).toUpperCase(),
+      pmjayCardId: billingMeta.pmjayCardId || null,
+      abhaNumber: billingMeta.abhaNumber || null,
       serviceNotes: billingMeta.serviceNotes || '',
       patientId: userSession?.id || payerEmail
     };
@@ -1118,17 +1126,18 @@ function App() {
     navigateTo('confirmation');
   };
 
-  const handleDirectCheckout = async ({ pkg, patientName, email, method, promoCode, discountAmount = 0, paymentDetail }) => {
+  const handleDirectCheckout = async ({ pkg, patientName, email, method, promoCode, discountAmount = 0, paymentDetail, pmjayCardId = null, abhaNumber = null }) => {
     setPaymentProcessing(true);
     let orderId = `MC-ORD-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
     const paymentId = `pay_${Math.random().toString(36).slice(2, 12)}`;
+    const isPmjay = String(method || '').toLowerCase() === 'pmjay';
 
     try {
       const orderRes = await fetch(`${API_BASE}/api/payments/create-order`, {
         method: 'POST',
         headers: patientHeaders(),
         credentials: 'include',
-        body: JSON.stringify({ amount: pkg.price, bookingMeta: { packageId: pkg.id, title: pkg.title, promoCode } })
+        body: JSON.stringify({ amount: pkg.price, bookingMeta: { packageId: pkg.id, title: pkg.title, promoCode, pmjayClaim: isPmjay } })
       });
       const orderData = await orderRes.json();
       if (orderData?.order?.orderId) orderId = orderData.order.orderId;
@@ -1145,6 +1154,8 @@ function App() {
           description: `${pkg.title}${promoCode ? ` (${promoCode})` : ''}`,
           category: pkg.category,
           method,
+          pmjayCardId,
+          abhaNumber,
           patientName,
           email
         })
@@ -1162,6 +1173,8 @@ function App() {
           discountAmount: Number(discountAmount) || 0,
           promoCode: promoCode || null,
           paymentDetail: paymentDetail || verifyData.payment.method,
+          pmjayCardId,
+          abhaNumber,
           serviceNotes: pkg.desc || '',
           patientId: userSession?.id || email
         };
@@ -1186,9 +1199,11 @@ function App() {
         promoCode: promoCode || null,
         method: String(method || 'upi').toUpperCase(),
         paymentDetail: paymentDetail || String(method || 'upi').toUpperCase(),
+        pmjayCardId,
+        abhaNumber,
         serviceNotes: pkg.desc || '',
         patientId: userSession?.id || email,
-        status: 'Paid',
+        status: isPmjay ? 'PM-JAY Cashless Approved' : 'Paid',
         createdAt: new Date().toISOString()
       };
       setPayments((prev) => [localPay, ...prev]);
@@ -2636,6 +2651,7 @@ function App() {
           }}
           processing={paymentProcessing}
           userSession={userSession}
+          profile={profile}
           onToast={addToast}
         />
       )}
