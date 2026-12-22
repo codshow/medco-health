@@ -276,6 +276,19 @@ test('opens Payment Portal and hides Admin tab from non-admin users until owner 
   expect(screen.getByText(/MedCo Payment Portal & Billing/i)).toBeInTheDocument();
   expect(screen.getByText(/Verified Invoices & Receipts/i)).toBeInTheDocument();
 
+  // Promo code + Krishi-Sarthi interactive checkout gateway + dual email confirmation
+  fireEvent.change(screen.getByPlaceholderText(/Promo code/i), { target: { value: 'MEDCO20' } });
+  fireEvent.click(screen.getByRole('button', { name: /^Apply$/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Proceed to Pay ₹319/i }));
+  expect(screen.getByRole('dialog', { name: /MedCo Secure Payment Gateway/i })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Pay ₹319 Now/i }));
+
+  const confirmedMatches = await screen.findAllByText(/Order Confirmed \(MC-ORD-/i);
+  expect(confirmedMatches.length).toBeGreaterThanOrEqual(1);
+  const standaloneOutbox = JSON.parse(localStorage.getItem('medco_standalone_emails') || '[]');
+  expect(standaloneOutbox.some((m) => m.to === 'patient@medco.in')).toBe(true);
+  expect(standaloneOutbox.some((m) => m.to === 'kumarishav1456@gmail.com')).toBe(true);
+
   // Signing in with owner email automatically reveals & opens Admin Console
   fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
   fireEvent.click(screen.getByRole('button', { name: /^Patient/i }));

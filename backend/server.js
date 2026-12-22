@@ -657,6 +657,20 @@ async function createApp({ dbFile } = {}) {
     }
     const saved = await db.upsertPatient(req.body);
     await db.logAudit({ actor: req.user.identifier, role: 'doctor', action: 'PATIENT_UPSERT', detail: `Updated record for ${name}` });
+    dispatchEmail({
+      to: req.body?.email || ADMIN_EMAIL,
+      subject: `MedCo Patient Record Updated: ${name}`,
+      eventType: 'PATIENT_UPSERT',
+      title: `Patient Record Saved (${name})`,
+      preheader: `Updated by ${req.user.name || req.user.identifier}`,
+      bodyLines: [`Clinical record for ${name} (Age ${age}) was created/updated in Doctor Portal.`],
+      highlights: [
+        { label: 'Patient', value: name },
+        { label: 'Primary Concern', value: issue }
+      ],
+      db,
+      broadcastEvent
+    }).catch(() => {});
     return res.json({ success: true, patient: saved });
   });
 
@@ -671,6 +685,17 @@ async function createApp({ dbFile } = {}) {
     const next = await db.setDoctorAvailable(available);
     await db.logAudit({ actor: req.user.identifier, role: 'doctor', action: 'DUTY_STATUS', detail: `Set status to ${next ? 'Available' : 'Off-Duty'}` });
     broadcastEvent('doctor_status_changed', { available: next });
+    dispatchEmail({
+      to: req.user.identifier,
+      subject: `MedCo Doctor Duty Status: ${next ? 'Available' : 'Off-Duty'}`,
+      eventType: 'DUTY_STATUS',
+      title: 'Practitioner Duty Status Updated',
+      preheader: req.user.name || req.user.identifier,
+      bodyLines: [`${req.user.name || req.user.identifier} updated practice duty availability to ${next ? 'Available' : 'Off-Duty'}.`],
+      highlights: [{ label: 'Status', value: next ? 'Available' : 'Off-Duty' }],
+      db,
+      broadcastEvent
+    }).catch(() => {});
     res.json({ success: true, available: next });
   });
 
@@ -847,27 +872,26 @@ async function createApp({ dbFile } = {}) {
     });
     broadcastEvent('payment_verified', paymentRecord);
 
-    if (isValidEmail(payerEmail)) {
-      dispatchEmail({
-        to: payerEmail,
-        subject: `MedCo Payment Receipt ${paymentRecord.invoiceNo} (₹${numericAmount})`,
-        eventType: 'PAYMENT_VERIFIED',
-        title: 'Payment Confirmed & Receipt Issued',
-        preheader: `Invoice ${paymentRecord.invoiceNo}`,
-        bodyLines: [
-          `Thank you ${paymentRecord.patientName}. Your HMAC-verified payment of ₹${numericAmount} has been processed cleanly.`
-        ],
-        highlights: [
-          { label: 'Invoice Number', value: paymentRecord.invoiceNo },
-          { label: 'Service', value: paymentRecord.description },
-          { label: 'Amount Paid', value: `₹${numericAmount}` },
-          { label: 'Payment Method', value: paymentRecord.method },
-          { label: 'Order / Txn ID', value: `${orderId} / ${paymentId}` }
-        ],
-        db,
-        broadcastEvent
-      }).catch(() => {});
-    }
+    const targetEmail = isValidEmail(payerEmail) ? payerEmail : ADMIN_EMAIL;
+    dispatchEmail({
+      to: targetEmail,
+      subject: `Order Confirmed (${orderId}) — MedCo Receipt ${paymentRecord.invoiceNo} (₹${numericAmount})`,
+      eventType: 'PAYMENT_VERIFIED',
+      title: 'Order Confirmed & Payment Verified',
+      preheader: `Invoice ${paymentRecord.invoiceNo} • ${orderId}`,
+      bodyLines: [
+        `Thank you ${paymentRecord.patientName}. Your HMAC-verified payment of ₹${numericAmount} has been processed cleanly and confirmed.`
+      ],
+      highlights: [
+        { label: 'Invoice Number', value: paymentRecord.invoiceNo },
+        { label: 'Service', value: paymentRecord.description },
+        { label: 'Amount Paid', value: `₹${numericAmount}` },
+        { label: 'Payment Method', value: paymentRecord.method },
+        { label: 'Order / Txn ID', value: `${orderId} / ${paymentId}` }
+      ],
+      db,
+      broadcastEvent
+    }).catch(() => {});
 
     return res.json({
       success: true,
@@ -875,6 +899,7 @@ async function createApp({ dbFile } = {}) {
       orderId,
       paymentId,
       signature: finalSig,
+      emailedTo: [...new Set([targetEmail, ADMIN_EMAIL])],
       payment: paymentRecord
     });
   });
@@ -1096,6 +1121,33 @@ async function createApp({ dbFile } = {}) {
     return res.json({ success: true, sentCount: dispatched.length, emails: dispatched });
   });
 
+  // Unified Dual-Email Update Trigger (sends to both user email and owner kumarishav1456@gmail.com)
+  app.post('/api/notifications/update', async (req, res) => {
+    const { userEmail, subject, eventType = 'CLINICAL_UPDATE', title, summary, highlights = [] } = req.body || {};
+    const cleanUser = String(userEmail || req.user?.identifier || '').trim().toLowerCase();
+    const cleanSubject = String(subject || '').trim();
+    if (!cleanSubject) {
+      return res.status(400).json({ success: false, error: 'subject is required.' });
+    }
+    const target = isValidEmail(cleanUser) ? cleanUser : ADMIN_EMAIL;
+    const record = await dispatchEmail({
+      to: target,
+      subject: cleanSubject,
+      eventType,
+      title: title || cleanSubject,
+      preheader: `Dual Notification • ${eventType}`,
+      bodyLines: [summary || cleanSubject],
+      highlights: Array.isArray(highlights) ? highlights : [],
+      db,
+      broadcastEvent
+    });
+    return res.json({
+      success: true,
+      emailedTo: [...new Set([target, ADMIN_EMAIL])],
+      email: record
+    });
+  });
+
   // Patient Profile, Allergies & Wearable Webhook Bridge
   app.get('/api/profile', async (req, res) => {
     const ownerId = req.user?.identifier || req.query.ownerId || 'patient@medco.in';
@@ -1106,6 +1158,20 @@ async function createApp({ dbFile } = {}) {
   app.put('/api/profile', async (req, res) => {
     const ownerId = req.user?.identifier || req.body?.ownerId || 'patient@medco.in';
     const profile = await db.upsertProfile(ownerId, req.body || {});
+    dispatchEmail({
+      to: isValidEmail(ownerId) ? ownerId : ADMIN_EMAIL,
+      subject: `MedCo Clinical Profile Updated (${profile.name || ownerId})`,
+      eventType: 'PROFILE_UPDATED',
+      title: 'Patient Profile & Safety Allergies Updated',
+      preheader: ownerId,
+      bodyLines: [`Allergies & clinical preferences were updated for ${profile.name || ownerId}.`],
+      highlights: [
+        { label: 'Blood Group', value: profile.bloodGroup || 'O+' },
+        { label: 'Allergies', value: Array.isArray(profile.allergies) && profile.allergies.length > 0 ? profile.allergies.join(', ') : 'None listed' }
+      ],
+      db,
+      broadcastEvent
+    }).catch(() => {});
     res.json({ success: true, profile });
   });
 

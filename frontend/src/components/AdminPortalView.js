@@ -163,6 +163,9 @@ export default function AdminPortalView({
             <span className={`medco-status-chip ${overview?.smtpConfigured ? 'online' : 'warn'}`}>
               <MailIcon size={12} /> {overview?.smtpConfigured ? `Live SMTP (${overview.smtpUser})` : 'Outbox Mode (Add SMTP_PASS in backend/.env for Gmail delivery)'}
             </span>
+            <span className="medco-status-chip online">
+              <CheckCircleIcon size={12} /> Dual Updates → User + {OWNER_ADMIN_EMAIL}
+            </span>
           </div>
           <h1 style={{ fontSize: '26px', fontWeight: 800, color: 'var(--text-heading)', margin: '0 0 4px 0' }}>
             MedCo Owner Admin Console

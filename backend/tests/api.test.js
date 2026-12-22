@@ -289,13 +289,25 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.equal(broadcastRes.status, 200);
     assert.ok(broadcastRes.json.sentCount >= 3);
 
+    const dualNotifyRes = await requestApp(app, 'POST', '/api/notifications/update', {
+      body: {
+        userEmail: 'testpatient@medco.in',
+        subject: 'Smartwatch Clinical Summary',
+        eventType: 'VITALS_SUMMARY',
+        summary: 'Resting BP 118/76 mmHg'
+      }
+    });
+    assert.equal(dualNotifyRes.status, 200);
+    assert.deepEqual(dualNotifyRes.json.emailedTo, ['testpatient@medco.in', 'kumarishav1456@gmail.com']);
+
     const overviewRes = await requestApp(app, 'GET', '/api/admin/overview', {
       headers: { Authorization: `Bearer ${adminToken}` }
     });
     assert.equal(overviewRes.status, 200);
     assert.ok(overviewRes.json.stats.totalPayments >= 2);
-    assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'USER_REGISTER'));
-    assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'PAYMENT_VERIFIED'));
+    assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'USER_REGISTER' && m.to === 'testpatient@medco.in'));
+    assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'USER_REGISTER' && m.to === 'kumarishav1456@gmail.com'));
+    assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'PAYMENT_VERIFIED' && m.to === 'kumarishav1456@gmail.com'));
     assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'ADMIN_UPDATE'));
 
     // 13. Verify persistence across fresh server boot

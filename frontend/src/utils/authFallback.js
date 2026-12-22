@@ -177,17 +177,34 @@ export function listStandaloneUsers() {
 export function logStandaloneEmail(entry) {
   try {
     const list = JSON.parse(localStorage.getItem(EMAIL_OUTBOX_KEY) || '[]');
-    const rec = {
-      id: `MAIL-${Date.now()}`,
-      to: entry.to,
-      subject: entry.subject,
-      eventType: entry.eventType || 'UPDATE',
-      status: 'outbox_logged',
-      timestamp: new Date().toISOString()
-    };
-    const next = [rec, ...list].slice(0, 100);
+    const cleanTo = String(entry?.to || OWNER_ADMIN_EMAIL).trim().toLowerCase();
+    const nowIso = new Date().toISOString();
+    const baseId = Date.now();
+    const newRecords = [
+      {
+        id: `MAIL-${baseId}`,
+        to: cleanTo,
+        subject: entry.subject,
+        eventType: entry.eventType || 'UPDATE',
+        summary: entry.summary || entry.subject,
+        status: 'outbox_logged',
+        timestamp: nowIso
+      }
+    ];
+    if (entry?.includeOwner !== false && cleanTo !== OWNER_ADMIN_EMAIL) {
+      newRecords.unshift({
+        id: `MAIL-${baseId}-OWN`,
+        to: OWNER_ADMIN_EMAIL,
+        subject: `[MedCo Update] ${entry.subject}`,
+        eventType: entry.eventType || 'OWNER_UPDATE',
+        summary: `User: ${cleanTo} — ${entry.summary || entry.subject}`,
+        status: 'outbox_logged',
+        timestamp: nowIso
+      });
+    }
+    const next = [...newRecords, ...list].slice(0, 120);
     localStorage.setItem(EMAIL_OUTBOX_KEY, JSON.stringify(next));
-    return rec;
+    return newRecords[0];
   } catch (err) {
     return null;
   }

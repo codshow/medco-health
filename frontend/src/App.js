@@ -287,6 +287,28 @@ function App() {
   const [currentBooking, setCurrentBooking] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('upi');
   const [paymentProcessing, setPaymentProcessing] = useState(false);
+  const [latestConfirmedOrder, setLatestConfirmedOrder] = useState(null);
+
+  const sendDualUpdateEmail = useCallback(({ userEmail, subject, eventType = 'CLINICAL_UPDATE', title, summary, highlights = [] }) => {
+    const cleanUser = String(userEmail || sessionIdentifier || '').trim().toLowerCase();
+    const target = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanUser) ? cleanUser : OWNER_ADMIN_EMAIL;
+    fetch(`${API_BASE}/api/notifications/update`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {})
+      },
+      credentials: 'include',
+      body: JSON.stringify({ userEmail: target, subject, eventType, title, summary, highlights })
+    }).catch(() => {
+      logStandaloneEmail({
+        to: target,
+        subject,
+        eventType,
+        summary
+      });
+    });
+  }, [sessionIdentifier, sessionToken]);
 
   // AI Personal Nurse Multi-Turn State
   const [aiInput, setAiInput] = useState('');
@@ -828,7 +850,12 @@ function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...vitals, connected: watchStatus.connected, deviceName: watchStatus.deviceName })
     }).catch(() => {});
-    addToast('Smartwatch snapshot saved to My Records & Timeline.', 'success');
+    sendDualUpdateEmail({
+      subject: `MedCo Smartwatch Snapshot Saved (${vitals.systolic}/${vitals.diastolic} mmHg, ${vitals.heartRate} bpm)`,
+      eventType: 'VITALS_SNAPSHOT',
+      summary: entry.summary
+    });
+    addToast('Smartwatch snapshot saved & dual update logged.', 'success');
   };
 
   const handleTestWebhookPush = async () => {
@@ -999,6 +1026,7 @@ function App() {
 
     const payerEmail = billingMeta.email || currentBooking.contact || sessionIdentifier || 'patient@medco.in';
     const payerName = billingMeta.patientName || currentBooking.patientName;
+    const finalAmount = Number(billingMeta.finalAmount) || currentBooking.fee || 399;
 
     try {
       const verifyRes = await fetch(`${API_BASE}/api/payments/verify`, {
@@ -1009,8 +1037,8 @@ function App() {
           orderId: currentBooking.orderId,
           paymentId: currentBooking.transactionId,
           sandboxAutoSign: true,
-          amount: currentBooking.fee || 399,
-          description: `${currentBooking.selectedDoctor} (${currentBooking.speciality})`,
+          amount: finalAmount,
+          description: `${currentBooking.selectedDoctor} (${currentBooking.speciality})${billingMeta.promoCode ? ` • ${billingMeta.promoCode}` : ''}`,
           category: 'Consultation',
           method: paymentMethod,
           patientName: payerName,
@@ -1024,8 +1052,9 @@ function App() {
     } catch (err) {
       logStandaloneEmail({
         to: payerEmail,
-        subject: `MedCo Payment Receipt (₹${currentBooking.fee || 399})`,
-        eventType: 'PAYMENT_VERIFIED'
+        subject: `Order Confirmed (${currentBooking.orderId}) — MedCo Receipt (₹${finalAmount})`,
+        eventType: 'PAYMENT_VERIFIED',
+        summary: `Consultation paid via ${String(paymentMethod || 'upi').toUpperCase()}`
       });
     }
 
@@ -1045,12 +1074,13 @@ function App() {
       email: payerEmail,
       description: `${currentBooking.selectedDoctor} (${currentBooking.speciality})`,
       category: 'Consultation',
-      amount: currentBooking.fee || 399,
+      amount: finalAmount,
       method: String(paymentMethod || 'upi').toUpperCase(),
       status: 'Paid',
       createdAt: new Date().toISOString()
     };
     setPayments((prev) => [fallbackPay, ...prev]);
+    setLatestConfirmedOrder(fallbackPay);
 
     setAppointments((prev) => [currentBooking, ...prev]);
     setVisitTimeline((prev) => [
@@ -1076,13 +1106,13 @@ function App() {
       // Local state already updated
     }
     setPaymentProcessing(false);
-    addToast(`Payment verified & Receipt (${fallbackPay.invoiceNo}) emailed to ${payerEmail}.`, 'success');
+    addToast(`Order Confirmed (${fallbackPay.orderId}) • Receipt emailed to ${payerEmail} & ${OWNER_ADMIN_EMAIL}.`, 'success');
     navigateTo('confirmation');
   };
 
-  const handleDirectCheckout = async ({ pkg, patientName, email, method }) => {
+  const handleDirectCheckout = async ({ pkg, patientName, email, method, promoCode }) => {
     setPaymentProcessing(true);
-    let orderId = `order_${Math.random().toString(36).slice(2, 10)}`;
+    let orderId = `MC-ORD-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
     const paymentId = `pay_${Math.random().toString(36).slice(2, 12)}`;
 
     try {
@@ -1090,7 +1120,7 @@ function App() {
         method: 'POST',
         headers: patientHeaders(),
         credentials: 'include',
-        body: JSON.stringify({ amount: pkg.price, bookingMeta: { packageId: pkg.id, title: pkg.title } })
+        body: JSON.stringify({ amount: pkg.price, bookingMeta: { packageId: pkg.id, title: pkg.title, promoCode } })
       });
       const orderData = await orderRes.json();
       if (orderData?.order?.orderId) orderId = orderData.order.orderId;
@@ -1104,7 +1134,7 @@ function App() {
           paymentId,
           sandboxAutoSign: true,
           amount: pkg.price,
-          description: pkg.title,
+          description: `${pkg.title}${promoCode ? ` (${promoCode})` : ''}`,
           category: pkg.category,
           method,
           patientName,
@@ -1119,7 +1149,8 @@ function App() {
       }
       if (verifyData.payment) {
         setPayments((prev) => [verifyData.payment, ...prev]);
-        addToast(`Paid ₹${pkg.price} • Receipt (${verifyData.payment.invoiceNo}) emailed to ${email}.`, 'success');
+        setLatestConfirmedOrder(verifyData.payment);
+        addToast(`Order Confirmed (${verifyData.payment.orderId}) • Receipt emailed to ${email} & ${OWNER_ADMIN_EMAIL}.`, 'success');
       }
     } catch (err) {
       const localPay = {
@@ -1130,7 +1161,7 @@ function App() {
         signature: 'hmac_sandbox_verified',
         patientName,
         email,
-        description: pkg.title,
+        description: `${pkg.title}${promoCode ? ` (${promoCode})` : ''}`,
         category: pkg.category,
         amount: pkg.price,
         method: String(method || 'upi').toUpperCase(),
@@ -1138,12 +1169,14 @@ function App() {
         createdAt: new Date().toISOString()
       };
       setPayments((prev) => [localPay, ...prev]);
+      setLatestConfirmedOrder(localPay);
       logStandaloneEmail({
         to: email,
-        subject: `MedCo Payment Receipt ${localPay.invoiceNo} (₹${pkg.price})`,
-        eventType: 'PAYMENT_VERIFIED'
+        subject: `Order Confirmed (${orderId}) — MedCo Receipt ${localPay.invoiceNo} (₹${pkg.price})`,
+        eventType: 'PAYMENT_VERIFIED',
+        summary: `Paid ₹${pkg.price} for ${pkg.title}`
       });
-      addToast(`Paid ₹${pkg.price} • Receipt ${localPay.invoiceNo} generated.`, 'success');
+      addToast(`Order Confirmed (${orderId}) • Receipt logged for ${email} & ${OWNER_ADMIN_EMAIL}.`, 'success');
     } finally {
       setPaymentProcessing(false);
     }
@@ -1417,12 +1450,17 @@ function App() {
       await fetch(`${API_BASE}/api/prescriptions/refill`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rxId: rx.rxId, patientName: rx.patientName, medication: medNames })
+        body: JSON.stringify({ rxId: rx.rxId, patientName: rx.patientName, medication: medNames, email: sessionIdentifier })
       });
     } catch (err) {
-      // Local state updated
+      logStandaloneEmail({
+        to: sessionIdentifier || OWNER_ADMIN_EMAIL,
+        subject: `MedCo Refill Request Received (${rx.rxId})`,
+        eventType: 'REFILL_REQUESTED',
+        summary: `Refill requested for ${medNames}`
+      });
     }
-    addToast(`Refill alert sent to Doctor Portal for ${rx.rxId}.`, 'success');
+    addToast(`Refill alert sent to Doctor Portal & emailed to ${sessionIdentifier || OWNER_ADMIN_EMAIL}.`, 'success');
   };
 
   const handleResolveRefill = async (reqId, nextStatus) => {
@@ -2556,6 +2594,23 @@ function App() {
           onSelectMethod={setPaymentMethod}
           onCompleteBookingPayment={handleCompletePayment}
           onDirectCheckout={handleDirectCheckout}
+          latestConfirmedOrder={latestConfirmedOrder}
+          onResendReceipt={(pay) => {
+            sendDualUpdateEmail({
+              userEmail: pay.email,
+              subject: `Order Confirmed (${pay.orderId}) — MedCo Receipt ${pay.invoiceNo} (₹${pay.amount})`,
+              eventType: 'PAYMENT_RECEIPT_RESENT',
+              title: 'Payment Invoice & Order Confirmation',
+              summary: `Re-dispatched verified receipt ${pay.invoiceNo} for ${pay.description} (₹${pay.amount}).`,
+              highlights: [
+                { label: 'Order ID', value: pay.orderId },
+                { label: 'Invoice', value: pay.invoiceNo },
+                { label: 'Amount Paid', value: `₹${pay.amount}` },
+                { label: 'Method', value: pay.method }
+              ]
+            });
+            addToast(`Dual receipt emailed to ${pay.email} & ${OWNER_ADMIN_EMAIL}.`, 'success');
+          }}
           processing={paymentProcessing}
           userSession={userSession}
           onToast={addToast}

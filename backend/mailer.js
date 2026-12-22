@@ -79,7 +79,7 @@ function buildEmailHtml({ title, preheader, bodyLines = [], highlights = [], foo
   `;
 }
 
-async function dispatchEmail({ to, subject, eventType, title, preheader, bodyLines = [], highlights = [], db, broadcastEvent }) {
+async function sendSingleEmail({ to, subject, eventType, title, preheader, bodyLines = [], highlights = [], db, broadcastEvent }) {
   const cleanTo = String(to || '').trim().toLowerCase();
   if (!isValidEmail(cleanTo)) {
     return null;
@@ -133,6 +133,48 @@ async function dispatchEmail({ to, subject, eventType, title, preheader, bodyLin
   }
 
   return record;
+}
+
+/**
+ * Dispatches an update email to the user's address AND automatically copies the platform owner
+ * (kumarishav1456@gmail.com) so every clinical, billing, and auth update reaches both addresses.
+ */
+async function dispatchEmail({
+  to,
+  subject,
+  eventType,
+  title,
+  preheader,
+  bodyLines = [],
+  highlights = [],
+  db,
+  broadcastEvent,
+  includeOwner = true
+}) {
+  const cleanTo = String(to || '').trim().toLowerCase();
+  const primaryRecord = isValidEmail(cleanTo)
+    ? await sendSingleEmail({ to: cleanTo, subject, eventType, title, preheader, bodyLines, highlights, db, broadcastEvent })
+    : null;
+
+  if (includeOwner && isValidEmail(OWNER_ADMIN_EMAIL) && cleanTo !== OWNER_ADMIN_EMAIL) {
+    const ownerHighlights = [
+      ...(isValidEmail(cleanTo) ? [{ label: 'User Email', value: cleanTo }] : []),
+      ...highlights
+    ];
+    await sendSingleEmail({
+      to: OWNER_ADMIN_EMAIL,
+      subject: `[MedCo Update] ${subject}`,
+      eventType: eventType || 'OWNER_UPDATE',
+      title: title || subject,
+      preheader: preheader ? `Owner Copy • ${preheader}` : `Owner Copy • ${eventType || 'Update'}`,
+      bodyLines,
+      highlights: ownerHighlights,
+      db,
+      broadcastEvent
+    });
+  }
+
+  return primaryRecord;
 }
 
 module.exports = {
