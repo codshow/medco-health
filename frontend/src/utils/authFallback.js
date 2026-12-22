@@ -5,8 +5,18 @@
 
 const VAULT_KEY = 'medco_standalone_accounts';
 const OTP_KEY = 'medco_standalone_otps';
+const EMAIL_OUTBOX_KEY = 'medco_standalone_emails';
+
+export const OWNER_ADMIN_EMAIL = 'kumarishav1456@gmail.com';
 
 const SEEDED_ACCOUNTS = {
+  [OWNER_ADMIN_EMAIL]: {
+    id: 'admin-owner',
+    name: 'Rishav Kumar (Owner Admin)',
+    identifier: OWNER_ADMIN_EMAIL,
+    password: 'MedCoAdmin@2026',
+    role: 'admin'
+  },
   'patient@medco.in': {
     id: 'pat-rahul',
     name: 'Rahul Sharma',
@@ -137,6 +147,7 @@ export function verifyOtpStandalone({ identifier, otp, name, role = 'patient' })
 
 export function socialLoginStandalone({ provider = 'Google', identifier, name, role = 'patient' }) {
   const clean = String(identifier || `${provider.toLowerCase()}.user@medco.in`).trim().toLowerCase();
+  const effectiveRole = clean === OWNER_ADMIN_EMAIL ? 'admin' : role;
   const accounts = readAccounts();
   let acc = accounts[clean];
   if (!acc) {
@@ -145,10 +156,46 @@ export function socialLoginStandalone({ provider = 'Google', identifier, name, r
       name: String(name || `${provider} User`).trim(),
       identifier: clean,
       password: null,
-      role
+      role: effectiveRole
     };
     accounts[clean] = acc;
     writeAccounts(accounts);
   }
-  return { ok: true, user: { id: acc.id, name: acc.name, identifier: acc.identifier, role: acc.role } };
+  return { ok: true, user: { id: acc.id, name: acc.name, identifier: acc.identifier, role: clean === OWNER_ADMIN_EMAIL ? 'admin' : acc.role } };
+}
+
+export function listStandaloneUsers() {
+  return Object.values(readAccounts()).map((u) => ({
+    id: u.id,
+    name: u.name,
+    identifier: u.identifier,
+    role: u.role
+  }));
+}
+
+export function logStandaloneEmail(entry) {
+  try {
+    const list = JSON.parse(localStorage.getItem(EMAIL_OUTBOX_KEY) || '[]');
+    const rec = {
+      id: `MAIL-${Date.now()}`,
+      to: entry.to,
+      subject: entry.subject,
+      eventType: entry.eventType || 'UPDATE',
+      status: 'outbox_logged',
+      timestamp: new Date().toISOString()
+    };
+    const next = [rec, ...list].slice(0, 100);
+    localStorage.setItem(EMAIL_OUTBOX_KEY, JSON.stringify(next));
+    return rec;
+  } catch (err) {
+    return null;
+  }
+}
+
+export function listStandaloneEmails() {
+  try {
+    return JSON.parse(localStorage.getItem(EMAIL_OUTBOX_KEY) || '[]');
+  } catch (err) {
+    return [];
+  }
 }

@@ -248,7 +248,56 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.equal(threshRes.status, 200);
     assert.equal(threshRes.json.profile.thresholds.sysHigh, 130);
 
-    // 12. Verify persistence across fresh server boot
+    // 12. Verify Owner-only Admin enforcement (kumarishav1456@gmail.com only), Payment Ledger, & Automated Emails
+    const deniedAdminLogin = await requestApp(app, 'POST', '/api/admin/login', {
+      body: { email: 'intruder@medco.in', password: 'MedCoAdmin@2026' }
+    });
+    assert.equal(deniedAdminLogin.status, 403);
+
+    const deniedOverview = await requestApp(app, 'GET', '/api/admin/overview', {
+      headers: { Authorization: `Bearer ${patientToken}` }
+    });
+    assert.equal(deniedOverview.status, 403);
+
+    const ownerLoginRes = await requestApp(app, 'POST', '/api/admin/login', {
+      body: { email: 'kumarishav1456@gmail.com', password: 'MedCoAdmin@2026' }
+    });
+    assert.equal(ownerLoginRes.status, 200);
+    assert.equal(ownerLoginRes.json.role, 'admin');
+    const adminToken = ownerLoginRes.json.token;
+
+    const verifyWithReceipt = await requestApp(app, 'POST', '/api/payments/verify', {
+      headers: { Authorization: `Bearer ${patientToken}` },
+      body: {
+        orderId: order.orderId,
+        paymentId: 'pay_receipt_001',
+        signature: generatePaymentSignature(order.orderId, 'pay_receipt_001'),
+        amount: 699,
+        description: 'Cardiology Telemetry Checkup',
+        method: 'upi',
+        email: 'testpatient@medco.in'
+      }
+    });
+    assert.equal(verifyWithReceipt.status, 200);
+    assert.ok(verifyWithReceipt.json.payment.invoiceNo.startsWith('INV-MC-'));
+
+    const broadcastRes = await requestApp(app, 'POST', '/api/admin/email/broadcast', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { recipient: 'all', subject: 'MedCo Maintenance Update', message: 'All systems nominal.' }
+    });
+    assert.equal(broadcastRes.status, 200);
+    assert.ok(broadcastRes.json.sentCount >= 3);
+
+    const overviewRes = await requestApp(app, 'GET', '/api/admin/overview', {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(overviewRes.status, 200);
+    assert.ok(overviewRes.json.stats.totalPayments >= 2);
+    assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'USER_REGISTER'));
+    assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'PAYMENT_VERIFIED'));
+    assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'ADMIN_UPDATE'));
+
+    // 13. Verify persistence across fresh server boot
     const { app: appReloaded } = await createApp({ dbFile });
     const statusRes = await requestApp(appReloaded, 'GET', '/api/doctor/status');
     assert.equal(statusRes.json.available, false);

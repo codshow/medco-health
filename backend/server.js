@@ -5,10 +5,13 @@ const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const Groq = require('groq-sdk');
 const { DatabaseStore } = require('./db');
+const { isValidEmail, getSmtpConfig, dispatchEmail } = require('./mailer');
 const {
+  ADMIN_EMAIL,
   signToken,
   authenticateOptional,
   requireDoctor,
+  requireAdmin,
   securityHeadersMiddleware,
   createRateLimiter,
   createPaymentOrder,
@@ -302,6 +305,25 @@ async function createApp({ dbFile } = {}) {
 
     res.cookie('medco_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 12 * 3600 * 1000 });
     await db.logAudit({ actor: user.identifier, role: 'patient', action: 'USER_REGISTER', detail: 'New patient registered' });
+    dispatchEmail({
+      to: user.identifier,
+      subject: 'Welcome to MedCo Healthcare — Account Verified',
+      eventType: 'USER_REGISTER',
+      title: 'Welcome to MedCo Smart Healthcare',
+      preheader: `Registered as ${user.name}`,
+      bodyLines: [
+        `Hello ${user.name}, your MedCo clinical portal account is active.`,
+        'You will automatically receive email alerts for sign-ins, appointment confirmations, payment receipts, prescriptions, and smartwatch safety alerts.'
+      ],
+      highlights: [
+        { label: 'Account Email', value: user.identifier },
+        { label: 'Portal Role', value: 'Patient' },
+        { label: 'Registered At', value: new Date().toLocaleString('en-IN') }
+      ],
+      db,
+      broadcastEvent
+    }).catch(() => {});
+
     return res.status(201).json({
       success: true,
       role: 'patient',
@@ -321,20 +343,41 @@ async function createApp({ dbFile } = {}) {
       exists: Boolean(existing),
       has_password: Boolean(existing?.passwordHash),
       name: existing?.name || '',
-      role: existing?.role || 'patient'
+      role: target === ADMIN_EMAIL ? 'admin' : (existing?.role || 'patient')
     });
   });
 
   app.post('/api/auth/otp/request', authLimiter, async (req, res) => {
     const clean = String(req.body?.identifier || req.body?.email || '').trim().toLowerCase();
     const isPhone = /^[6-9]\d{9}$/.test(clean);
-    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+    const isEmail = isValidEmail(clean);
     if (!isPhone && !isEmail) {
       return res.status(400).json({ success: false, error: 'Valid email address or 10-digit mobile number required.' });
     }
     const existing = await db.findUserByIdentifier(clean);
     const otp = String(Math.floor(100000 + Math.random() * 900000));
     otpStore.set(clean, { otp, expiresAt: Date.now() + 5 * 60 * 1000 });
+
+    if (isEmail) {
+      dispatchEmail({
+        to: clean,
+        subject: `MedCo Login Verification OTP: ${otp}`,
+        eventType: 'OTP_REQUEST',
+        title: 'Your 6-Digit MedCo Login Code',
+        preheader: 'Valid for 5 minutes',
+        bodyLines: [
+          'Use the 6-digit one-time verification code below to sign in securely to your MedCo account.'
+        ],
+        highlights: [
+          { label: 'One-Time Code', value: otp },
+          { label: 'Account', value: clean },
+          { label: 'Expires In', value: '5 minutes' }
+        ],
+        db,
+        broadcastEvent
+      }).catch(() => {});
+    }
+
     return res.json({
       success: true,
       is_new_user: !existing,
@@ -345,7 +388,7 @@ async function createApp({ dbFile } = {}) {
   });
 
   app.post('/api/auth/login', authLimiter, async (req, res) => {
-    const { email, identifier, name, password, otp, method, provider } = req.body || {};
+    const { email, identifier, name, password, otp, method, provider, role: requestedRole } = req.body || {};
     const rawTarget = identifier || email || (provider ? `${String(provider).toLowerCase()}.user@medco.in` : '');
     const target = String(rawTarget).trim().toLowerCase();
 
@@ -353,7 +396,15 @@ async function createApp({ dbFile } = {}) {
       return res.status(400).json({ success: false, error: 'Identifier or provider is required.' });
     }
 
+    if (requestedRole === 'admin' && target !== ADMIN_EMAIL) {
+      return res.status(403).json({
+        success: false,
+        error: `Restricted: Admin Console access is locked strictly to ${ADMIN_EMAIL}.`
+      });
+    }
+
     let user = await db.findUserByIdentifier(target);
+    const resolvedSeedRole = target === ADMIN_EMAIL ? 'admin' : 'patient';
 
     if (method === 'otp') {
       const record = otpStore.get(target);
@@ -363,11 +414,11 @@ async function createApp({ dbFile } = {}) {
       }
       if (record) otpStore.delete(target);
       if (!user) {
-        user = await db.createUser({ name: name || target, identifier: target, passwordHash: null, role: 'patient' });
+        user = await db.createUser({ name: name || target, identifier: target, passwordHash: null, role: resolvedSeedRole });
       }
     } else if (provider) {
       if (!user) {
-        user = await db.createUser({ name: name || `${provider} User`, identifier: target, passwordHash: null, role: 'patient' });
+        user = await db.createUser({ name: name || `${provider} User`, identifier: target, passwordHash: null, role: resolvedSeedRole });
       }
     } else {
       if (!user || !user.passwordHash || !bcrypt.compareSync(String(password || ''), user.passwordHash)) {
@@ -375,11 +426,11 @@ async function createApp({ dbFile } = {}) {
       }
     }
 
-    const role = user?.role || 'patient';
+    const role = target === ADMIN_EMAIL ? 'admin' : (user?.role || 'patient');
     const token = signToken({
       id: user?.id || target,
       identifier: target,
-      name: user?.name || target,
+      name: user?.name || name || target,
       role,
       ...(user?.regId ? { regId: user.regId } : {})
     });
@@ -387,11 +438,80 @@ async function createApp({ dbFile } = {}) {
     res.cookie('medco_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 12 * 3600 * 1000 });
     await db.logAudit({ actor: target, role, action: 'USER_LOGIN', detail: `Authenticated via ${method || provider || 'password'}` });
 
+    dispatchEmail({
+      to: target,
+      subject: `MedCo Login Alert — Signed in as ${user?.name || name || target}`,
+      eventType: 'USER_LOGIN',
+      title: 'Security Login Notification',
+      preheader: `Role: ${role.toUpperCase()}`,
+      bodyLines: [
+        `Hello ${user?.name || name || target}, a new sign-in to your MedCo account just completed.`,
+        'If this was you, no action is required. You will continue receiving clinical receipts and vitals notifications at this email.'
+      ],
+      highlights: [
+        { label: 'Signed In Email', value: target },
+        { label: 'Method', value: method || provider || 'Password' },
+        { label: 'Role', value: role.toUpperCase() },
+        { label: 'Timestamp', value: new Date().toLocaleString('en-IN') }
+      ],
+      db,
+      broadcastEvent
+    }).catch(() => {});
+
     return res.json({
       success: true,
       role,
-      user: { id: user?.id || target, name: user?.name || target, identifier: target, role, ...(user?.regId ? { regId: user.regId } : {}) },
+      user: { id: user?.id || target, name: user?.name || name || target, identifier: target, role, ...(user?.regId ? { regId: user.regId } : {}) },
       message: `Successfully authenticated ${target}`,
+      token
+    });
+  });
+
+  app.post('/api/admin/login', authLimiter, async (req, res) => {
+    const cleanEmail = String(req.body?.email || req.body?.identifier || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+
+    if (cleanEmail !== ADMIN_EMAIL) {
+      return res.status(403).json({
+        success: false,
+        error: `Access denied. Owner Admin Portal is restricted solely to ${ADMIN_EMAIL}.`
+      });
+    }
+
+    const user = await db.findUserByIdentifier(cleanEmail);
+    if (!user || !user.passwordHash || !bcrypt.compareSync(password, user.passwordHash)) {
+      return res.status(401).json({ success: false, error: 'Invalid Owner Admin password.' });
+    }
+
+    const token = signToken({
+      id: user.id,
+      identifier: cleanEmail,
+      name: user.name || 'Owner Admin',
+      role: 'admin'
+    });
+
+    res.cookie('medco_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 12 * 3600 * 1000 });
+    await db.logAudit({ actor: cleanEmail, role: 'admin', action: 'ADMIN_LOGIN', detail: 'Owner Admin Portal unlocked' });
+
+    dispatchEmail({
+      to: cleanEmail,
+      subject: 'MedCo Owner Admin Portal Accessed',
+      eventType: 'ADMIN_LOGIN',
+      title: 'Owner Admin Console Signed In',
+      preheader: 'Elevated Governance Access',
+      bodyLines: ['Your Owner Admin console was unlocked on MedCo Healthcare.'],
+      highlights: [
+        { label: 'Admin Email', value: cleanEmail },
+        { label: 'Time', value: new Date().toLocaleString('en-IN') }
+      ],
+      db,
+      broadcastEvent
+    }).catch(() => {});
+
+    return res.json({
+      success: true,
+      role: 'admin',
+      admin: { id: user.id, name: user.name, email: cleanEmail, role: 'admin' },
       token
     });
   });
@@ -414,6 +534,22 @@ async function createApp({ dbFile } = {}) {
 
     res.cookie('medco_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 12 * 3600 * 1000 });
     await db.logAudit({ actor: user.identifier, role: 'doctor', action: 'DOCTOR_LOGIN', detail: 'Doctor Portal unlocked' });
+
+    dispatchEmail({
+      to: user.identifier,
+      subject: `MedCo Practitioner Sign-In (${user.name})`,
+      eventType: 'DOCTOR_LOGIN',
+      title: 'Practitioner Portal Unlocked',
+      preheader: `Reg ID: ${user.regId || 'NMC Verified'}`,
+      bodyLines: [`Hello ${user.name}, your Doctor Portal session is now active.`],
+      highlights: [
+        { label: 'Practitioner', value: user.name },
+        { label: 'Email', value: user.identifier },
+        { label: 'Signed In At', value: new Date().toLocaleString('en-IN') }
+      ],
+      db,
+      broadcastEvent
+    }).catch(() => {});
 
     return res.json({
       success: true,
@@ -475,6 +611,31 @@ async function createApp({ dbFile } = {}) {
     broadcastEvent('vitals_update', { snapshot, alert });
     if (alert) {
       broadcastEvent('vitals_alert', { snapshot, alert });
+      const recipient = req.user?.identifier || req.body?.email;
+      if (isValidEmail(recipient)) {
+        const now = Date.now();
+        const lastSent = otpStore.get(`vitals_mail:${recipient}`) || 0;
+        if (now - lastSent > 5 * 60 * 1000) {
+          otpStore.set(`vitals_mail:${recipient}`, now);
+          dispatchEmail({
+            to: recipient,
+            subject: 'MedCo Smartwatch Alert: Abnormal Vitals Reading',
+            eventType: 'VITALS_ALERT',
+            title: 'Abnormal Smartwatch Telemetry Detected',
+            preheader: snapshot.deviceName,
+            bodyLines: [
+              `Your watch recorded elevated telemetry: HR ${snapshot.heartRate} bpm, BP ${snapshot.systolic}/${snapshot.diastolic} mmHg, SpO2 ${snapshot.spo2}%. Rest and consult a physician if symptoms persist.`
+            ],
+            highlights: [
+              { label: 'Heart Rate', value: `${snapshot.heartRate} bpm` },
+              { label: 'Blood Pressure', value: `${snapshot.systolic}/${snapshot.diastolic} mmHg` },
+              { label: 'SpO2', value: `${snapshot.spo2}%` }
+            ],
+            db,
+            broadcastEvent
+          }).catch(() => {});
+        }
+      }
     }
 
     res.json({ success: true, snapshot, alert });
@@ -529,21 +690,57 @@ async function createApp({ dbFile } = {}) {
     const saved = await db.addPrescription(req.body);
     await db.logAudit({ actor: req.user.identifier, role: 'doctor', action: 'RX_ISSUED', detail: `Issued ${rxId} for ${patientName}` });
     broadcastEvent('prescription_issued', saved);
+    const rxRecipient = req.body?.patientEmail || req.body?.email || (isValidEmail(patientName) ? patientName : 'patient@medco.in');
+    dispatchEmail({
+      to: rxRecipient,
+      subject: `MedCo Digital Prescription Issued (${rxId})`,
+      eventType: 'RX_ISSUED',
+      title: `New Official Digital Prescription (${rxId})`,
+      preheader: `Prescribed by ${req.body?.doctorName || 'MedCo Practitioner'}`,
+      bodyLines: [
+        `A verified digital prescription has been issued for ${patientName}. Download the signed PDF copy inside My Records & Rx.`
+      ],
+      highlights: [
+        { label: 'Prescription ID', value: rxId },
+        { label: 'Diagnosis', value: req.body?.diagnosis || 'Clinical Consultation' },
+        { label: 'Medications', value: medications.map((m) => m.name).join(', ') }
+      ],
+      db,
+      broadcastEvent
+    }).catch(() => {});
     res.status(201).json({ success: true, prescription: saved });
   });
 
   app.post('/api/prescriptions/refill', async (req, res) => {
-    const { rxId, patientName, medication } = req.body || {};
+    const { rxId, patientName, medication, email } = req.body || {};
     const request = {
       id: 'REF-' + Date.now(),
       rxId: rxId || 'RX-1001',
       patientName: patientName || 'MedCo Patient',
+      email: email || req.user?.identifier || null,
       medication: medication || 'Prescribed Medication',
       status: 'Pending',
       requestedAt: new Date().toISOString()
     };
     await db.addRefillRequest(request);
     broadcastEvent('refill_requested', request);
+    if (isValidEmail(request.email)) {
+      dispatchEmail({
+        to: request.email,
+        subject: `MedCo Refill Request Received (${request.rxId})`,
+        eventType: 'REFILL_REQUESTED',
+        title: 'Medication Refill Request Submitted',
+        preheader: request.rxId,
+        bodyLines: [`Your refill request for ${request.medication} has been routed to the Doctor Portal.`],
+        highlights: [
+          { label: 'Request ID', value: request.id },
+          { label: 'Medication', value: request.medication },
+          { label: 'Status', value: 'Pending Doctor Review' }
+        ],
+        db,
+        broadcastEvent
+      }).catch(() => {});
+    }
     res.json({ success: true, request });
   });
 
@@ -556,22 +753,57 @@ async function createApp({ dbFile } = {}) {
     const updated = await db.updateRefillStatus(id, status);
     await db.logAudit({ actor: req.user.identifier, role: 'doctor', action: 'REFILL_DECISION', detail: `Refill ${id} -> ${status}` });
     broadcastEvent('refill_updated', { id, status, request: updated });
+    if (updated?.email && isValidEmail(updated.email)) {
+      dispatchEmail({
+        to: updated.email,
+        subject: `MedCo Refill Update: ${status} (${updated.rxId})`,
+        eventType: 'REFILL_UPDATED',
+        title: `Prescription Refill ${status}`,
+        preheader: updated.rxId,
+        bodyLines: [`Your practitioner marked refill request ${id} (${updated.medication}) as ${status}.`],
+        highlights: [
+          { label: 'Rx ID', value: updated.rxId },
+          { label: 'Decision', value: status }
+        ],
+        db,
+        broadcastEvent
+      }).catch(() => {});
+    }
     return res.json({ success: true, request: updated });
   });
 
-  // Payment Order Creation & HMAC Signature Verification
+  // Payment Portal Ledger, Order Creation & HMAC Signature Verification
+  app.get('/api/payments', async (req, res) => {
+    const isAdmin = req.user?.role === 'admin' && String(req.user?.identifier || '').toLowerCase() === ADMIN_EMAIL;
+    const filterEmail = isAdmin ? null : (req.user?.identifier || req.query.email || null);
+    const payments = await db.getPayments(filterEmail);
+    res.json({ success: true, payments });
+  });
+
   app.post('/api/payments/create-order', (req, res) => {
     const { amount, bookingMeta } = req.body || {};
     if (!amount || Number(amount) <= 0) {
       return res.status(400).json({ success: false, error: 'Valid positive amount is required.' });
     }
     const order = createPaymentOrder({ amountInr: amount, bookingMeta });
-    // In sandbox mode, also return a demo helper signature generator capability only via verify endpoint
     res.json({ success: true, order });
   });
 
-  app.post('/api/payments/verify', (req, res) => {
-    const { orderId, paymentId, signature, sandboxAutoSign } = req.body || {};
+  app.post('/api/payments/verify', async (req, res) => {
+    const {
+      orderId,
+      paymentId,
+      signature,
+      sandboxAutoSign,
+      amount,
+      description,
+      category,
+      method,
+      patientName,
+      email,
+      bookingId
+    } = req.body || {};
+
     if (!orderId || !paymentId) {
       return res.status(400).json({ success: false, error: 'orderId and paymentId are required.' });
     }
@@ -583,7 +815,65 @@ async function createApp({ dbFile } = {}) {
     if (!valid) {
       return res.status(400).json({ success: false, verified: false, error: 'HMAC payment signature mismatch.' });
     }
-    return res.json({ success: true, verified: true, orderId, paymentId, signature: finalSig });
+
+    const payerEmail = String(email || req.user?.identifier || '').trim().toLowerCase();
+    const numericAmount = Number(amount) || 399;
+    const paymentRecord = {
+      id: `PAYREC-${Date.now()}`,
+      invoiceNo: `INV-MC-${Math.floor(100000 + Math.random() * 900000)}`,
+      orderId,
+      paymentId,
+      signature: finalSig,
+      patientName: patientName || req.user?.name || 'MedCo Patient',
+      email: payerEmail || 'patient@medco.in',
+      description: description || 'Clinical Consultation & Platform Checkout',
+      category: category || 'Consultation',
+      amount: numericAmount,
+      method: String(method || 'upi').toUpperCase(),
+      status: 'Paid',
+      bookingId: bookingId ? String(bookingId) : null,
+      createdAt: new Date().toISOString()
+    };
+
+    await db.addPayment(paymentRecord);
+    await db.logAudit({
+      actor: payerEmail || 'guest',
+      role: req.user?.role || 'patient',
+      action: 'PAYMENT_VERIFIED',
+      detail: `${paymentRecord.invoiceNo} • ₹${numericAmount} (${paymentRecord.method})`
+    });
+    broadcastEvent('payment_verified', paymentRecord);
+
+    if (isValidEmail(payerEmail)) {
+      dispatchEmail({
+        to: payerEmail,
+        subject: `MedCo Payment Receipt ${paymentRecord.invoiceNo} (₹${numericAmount})`,
+        eventType: 'PAYMENT_VERIFIED',
+        title: 'Payment Confirmed & Receipt Issued',
+        preheader: `Invoice ${paymentRecord.invoiceNo}`,
+        bodyLines: [
+          `Thank you ${paymentRecord.patientName}. Your HMAC-verified payment of ₹${numericAmount} has been processed cleanly.`
+        ],
+        highlights: [
+          { label: 'Invoice Number', value: paymentRecord.invoiceNo },
+          { label: 'Service', value: paymentRecord.description },
+          { label: 'Amount Paid', value: `₹${numericAmount}` },
+          { label: 'Payment Method', value: paymentRecord.method },
+          { label: 'Order / Txn ID', value: `${orderId} / ${paymentId}` }
+        ],
+        db,
+        broadcastEvent
+      }).catch(() => {});
+    }
+
+    return res.json({
+      success: true,
+      verified: true,
+      orderId,
+      paymentId,
+      signature: finalSig,
+      payment: paymentRecord
+    });
   });
 
   // Appointments
@@ -618,10 +908,34 @@ async function createApp({ dbFile } = {}) {
     const booking = {
       id: 'MC-' + Date.now(),
       ...req.body,
+      ownerEmail: isValidEmail(req.body?.contact) ? String(req.body.contact).trim().toLowerCase() : (req.user?.identifier || null),
       createdAt: new Date().toISOString()
     };
     await db.addAppointment(booking);
     broadcastEvent('appointment_created', booking);
+
+    const notifyTo = isValidEmail(booking.ownerEmail) ? booking.ownerEmail : (isValidEmail(req.user?.identifier) ? req.user.identifier : null);
+    if (notifyTo) {
+      dispatchEmail({
+        to: notifyTo,
+        subject: `MedCo Appointment Confirmed: ${booking.selectedDoctor || 'Specialist'} on ${booking.date || 'Upcoming'}`,
+        eventType: 'APPOINTMENT_CREATED',
+        title: 'Appointment Confirmed',
+        preheader: `Ref #${booking.id}`,
+        bodyLines: [
+          `Hello ${booking.patientName}, your consultation with ${booking.selectedDoctor || 'a MedCo specialist'} is confirmed.`
+        ],
+        highlights: [
+          { label: 'Booking Ref', value: `#${booking.id}` },
+          { label: 'Doctor', value: `${booking.selectedDoctor || 'MedCo Specialist'} (${booking.speciality || 'General'})` },
+          { label: 'Date & Slot', value: `${booking.date || 'Today'} | ${booking.timeSlot || 'Instant'}` },
+          { label: 'Mode', value: booking.visitMode || booking.type || 'Telehealth' }
+        ],
+        db,
+        broadcastEvent
+      }).catch(() => {});
+    }
+
     res.json({ success: true, booking });
   });
 
@@ -659,7 +973,123 @@ async function createApp({ dbFile } = {}) {
       return res.status(404).json({ success: false, error: 'Appointment not found.' });
     }
     broadcastEvent('appointment_updated', updated);
+
+    const notifyTo = isValidEmail(updated.ownerEmail) ? updated.ownerEmail : (isValidEmail(updated.contact) ? updated.contact : (isValidEmail(req.user?.identifier) ? req.user.identifier : null));
+    if (notifyTo) {
+      dispatchEmail({
+        to: notifyTo,
+        subject: `MedCo Appointment ${updated.status}: #${updated.id}`,
+        eventType: 'APPOINTMENT_UPDATED',
+        title: `Appointment ${updated.status}`,
+        preheader: `${updated.selectedDoctor || 'MedCo Consultation'}`,
+        bodyLines: [`Your appointment status has been updated to ${updated.status}.`],
+        highlights: [
+          { label: 'Booking Ref', value: `#${updated.id}` },
+          { label: 'Schedule', value: `${updated.date || '-'} | ${updated.timeSlot || '-'}` },
+          { label: 'Status', value: updated.status }
+        ],
+        db,
+        broadcastEvent
+      }).catch(() => {});
+    }
+
     return res.json({ success: true, booking: updated });
+  });
+
+  // User Notification Outbox & Admin Governance Endpoints
+  app.get('/api/emails', async (req, res) => {
+    const isAdmin = req.user?.role === 'admin' && String(req.user?.identifier || '').toLowerCase() === ADMIN_EMAIL;
+    const filterTo = isAdmin ? null : (req.user?.identifier || req.query.email || null);
+    const emails = await db.getEmailLogs(filterTo);
+    const smtp = getSmtpConfig();
+    res.json({
+      success: true,
+      smtpConfigured: smtp.configured,
+      smtpHost: smtp.host || null,
+      emails
+    });
+  });
+
+  app.get('/api/admin/overview', requireAdmin, async (req, res) => {
+    const [users, patients, appointments, payments, prescriptions, refillRequests, emailLogs, auditLogs] = await Promise.all([
+      db.getAllUsers(),
+      db.getPatients(),
+      db.getAppointments(),
+      db.getPayments(null),
+      db.getPrescriptions(),
+      db.getRefillRequests(),
+      db.getEmailLogs(null),
+      db.getAuditLogs()
+    ]);
+    const totalRevenueInr = payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    const smtp = getSmtpConfig();
+    res.json({
+      success: true,
+      adminEmail: ADMIN_EMAIL,
+      smtpConfigured: smtp.configured,
+      smtpUser: smtp.user || null,
+      stats: {
+        totalUsers: users.length,
+        totalPatients: patients.length,
+        totalAppointments: appointments.length,
+        totalPayments: payments.length,
+        totalRevenueInr,
+        totalEmails: emailLogs.length,
+        pendingRefills: refillRequests.filter((r) => r.status === 'Pending').length
+      },
+      users,
+      payments,
+      appointments,
+      prescriptions,
+      refillRequests,
+      emailLogs,
+      auditLogs
+    });
+  });
+
+  app.post('/api/admin/email/broadcast', requireAdmin, async (req, res) => {
+    const { recipient = 'all', subject, message } = req.body || {};
+    if (!subject || !message) {
+      return res.status(400).json({ success: false, error: 'subject and message are required.' });
+    }
+
+    let targets = [];
+    if (String(recipient).trim().toLowerCase() === 'all') {
+      const users = await db.getAllUsers();
+      targets = [...new Set(users.map((u) => u.identifier).filter(isValidEmail))];
+    } else if (isValidEmail(recipient)) {
+      targets = [String(recipient).trim().toLowerCase()];
+    } else {
+      return res.status(400).json({ success: false, error: 'Provide a valid recipient email or "all".' });
+    }
+
+    const dispatched = [];
+    for (const emailAddr of targets) {
+      const rec = await dispatchEmail({
+        to: emailAddr,
+        subject: String(subject).trim(),
+        eventType: 'ADMIN_UPDATE',
+        title: String(subject).trim(),
+        preheader: `Official Notice from MedCo Admin (${ADMIN_EMAIL})`,
+        bodyLines: [String(message).trim()],
+        highlights: [
+          { label: 'Sent By', value: ADMIN_EMAIL },
+          { label: 'Date', value: new Date().toLocaleString('en-IN') }
+        ],
+        db,
+        broadcastEvent
+      });
+      if (rec) dispatched.push(rec);
+    }
+
+    await db.logAudit({
+      actor: req.user.identifier,
+      role: 'admin',
+      action: 'ADMIN_EMAIL_BROADCAST',
+      detail: `Dispatched "${subject}" to ${dispatched.length} recipient(s)`
+    });
+
+    return res.json({ success: true, sentCount: dispatched.length, emails: dispatched });
   });
 
   // Patient Profile, Allergies & Wearable Webhook Bridge
@@ -742,7 +1172,28 @@ async function createApp({ dbFile } = {}) {
     const isAbnormal = snapshot.heartRate > 110 || snapshot.systolic > 140 || snapshot.diastolic > 90 || snapshot.spo2 < 94;
     const alert = isAbnormal ? { level: 'warning', message: 'Wearable webhook flagged abnormal vitals.' } : null;
     broadcastEvent('vitals_update', { snapshot, alert });
-    if (alert) broadcastEvent('vitals_alert', { snapshot, alert });
+    if (alert) {
+      broadcastEvent('vitals_alert', { snapshot, alert });
+      if (isValidEmail(profile.ownerId)) {
+        dispatchEmail({
+          to: profile.ownerId,
+          subject: `MedCo Smartwatch Alert: Abnormal Vitals Detected`,
+          eventType: 'VITALS_ALERT',
+          title: 'Smartwatch Clinical Anomaly Alert',
+          preheader: snapshot.deviceName,
+          bodyLines: [
+            `Your wearable telemetry crossed clinical safety thresholds (HR ${snapshot.heartRate} bpm, BP ${snapshot.systolic}/${snapshot.diastolic} mmHg, SpO2 ${snapshot.spo2}%). Please rest and consult a MedCo specialist.`
+          ],
+          highlights: [
+            { label: 'Heart Rate', value: `${snapshot.heartRate} bpm` },
+            { label: 'Blood Pressure', value: `${snapshot.systolic}/${snapshot.diastolic} mmHg` },
+            { label: 'SpO2', value: `${snapshot.spo2}%` }
+          ],
+          db,
+          broadcastEvent
+        }).catch(() => {});
+      }
+    }
     return res.json({ success: true, snapshot, alert });
   });
 

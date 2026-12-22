@@ -36,6 +36,17 @@ const ROLE_HIGHLIGHTS = {
     ],
     badgeTitle: 'JWT Role-Based Access Control',
     badgeSub: 'Credentialed clinician console • NMC Reg ID verified'
+  },
+  admin: {
+    eyebrow: 'OWNER ADMIN GOVERNANCE',
+    headline: 'Platform-wide billing, emails & security audit control.',
+    points: [
+      'Locked exclusively to kumarishav1456@gmail.com',
+      'Inspect automated SMTP notifications & broadcast updates',
+      'Monitor clinical revenue, registered accounts & audit logs'
+    ],
+    badgeTitle: 'Owner-Only Access Policy',
+    badgeSub: 'Authenticated via kumarishav1456@gmail.com only'
   }
 };
 

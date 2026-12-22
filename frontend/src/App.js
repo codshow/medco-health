@@ -4,6 +4,8 @@ import VitalsDashboard from './components/VitalsDashboard';
 import PersonalNurseView from './components/PersonalNurseView';
 import RecordsRxView from './components/RecordsRxView';
 import DoctorPortalView from './components/DoctorPortalView';
+import PaymentsPortalView from './components/PaymentsPortalView';
+import AdminPortalView, { OWNER_ADMIN_EMAIL } from './components/AdminPortalView';
 import TelehealthVideoModal from './components/TelehealthVideoModal';
 import AccessibleModal from './components/AccessibleModal';
 import AuthModal from './components/AuthModal';
@@ -12,8 +14,10 @@ import {
   AlertIcon,
   BellIcon,
   CalendarIcon,
+  CreditCardIcon,
   FileRxIcon,
   HeartPulseIcon,
+  LockIcon,
   MenuIcon,
   MoonIcon,
   PhoneCallIcon,
@@ -29,7 +33,6 @@ import {
   VerifiedDoctorsView,
   VideoConsultView,
   BookAppointmentView,
-  PaymentView,
   ConfirmationView
 } from './components/BookingViews';
 import {
@@ -49,6 +52,9 @@ import {
 import { getViewFromLocation, pushViewHistory } from './utils/router';
 import {
   checkIdentifierStandalone,
+  listStandaloneEmails,
+  listStandaloneUsers,
+  logStandaloneEmail,
   loginPasswordStandalone,
   registerStandalone,
   requestOtpStandalone,
@@ -176,6 +182,10 @@ function App() {
   // Doctor Portal & Clinical Records State
   const [greeting, setGreeting] = useState('');
   const [doctorAuth, setDoctorAuth] = usePersistedState('medco_doctor_auth', null);
+  const [adminAuth, setAdminAuth] = usePersistedState('medco_admin_auth', null);
+  const [adminOverview, setAdminOverview] = useState(null);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [payments, setPayments] = usePersistedState('medco_payments', []);
   const [doctorAvailable, setDoctorAvailable] = usePersistedState('medco_doctor_available', true);
   const [patients, setPatients] = usePersistedState('medco_patients', [
     {
@@ -468,10 +478,22 @@ function App() {
       })
       .catch(() => {});
 
+    fetch(`${API_BASE}/api/payments`, {
+      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+      credentials: 'include'
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d?.success && Array.isArray(d.payments) && d.payments.length > 0) {
+          setPayments(d.payments);
+        }
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
     };
-  }, [sessionIdentifier, sessionToken, setUserSession, setDoctorAuth, setAppointments, setPrescriptions, setDoctorAvailable, setRefillRequests, setProfile, setAdherenceMap]);
+  }, [sessionIdentifier, sessionToken, setUserSession, setDoctorAuth, setAppointments, setPrescriptions, setDoctorAvailable, setRefillRequests, setProfile, setAdherenceMap, setPayments]);
 
   // Sync verified Doctor Portal patient roster when authenticated as Doctor
   useEffect(() => {
@@ -956,25 +978,42 @@ function App() {
     navigateTo('payment');
   };
 
-  const handleCompletePayment = async () => {
+  const handleCompletePayment = async (billingMeta = {}) => {
     if (!currentBooking) return;
     setPaymentProcessing(true);
     let verified = true;
+    let recordedPayment = null;
+
+    const payerEmail = billingMeta.email || currentBooking.contact || sessionIdentifier || 'patient@medco.in';
+    const payerName = billingMeta.patientName || currentBooking.patientName;
 
     try {
       const verifyRes = await fetch(`${API_BASE}/api/payments/verify`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: patientHeaders(),
+        credentials: 'include',
         body: JSON.stringify({
           orderId: currentBooking.orderId,
           paymentId: currentBooking.transactionId,
-          sandboxAutoSign: true
+          sandboxAutoSign: true,
+          amount: currentBooking.fee || 399,
+          description: `${currentBooking.selectedDoctor} (${currentBooking.speciality})`,
+          category: 'Consultation',
+          method: paymentMethod,
+          patientName: payerName,
+          email: payerEmail,
+          bookingId: currentBooking.id
         })
       });
       const verifyData = await verifyRes.json();
       verified = Boolean(verifyData?.verified);
+      recordedPayment = verifyData?.payment || null;
     } catch (err) {
-      // Offline standalone mode allowed
+      logStandaloneEmail({
+        to: payerEmail,
+        subject: `MedCo Payment Receipt (₹${currentBooking.fee || 399})`,
+        eventType: 'PAYMENT_VERIFIED'
+      });
     }
 
     if (!verified) {
@@ -982,6 +1021,23 @@ function App() {
       addToast('Payment HMAC signature verification failed.', 'error');
       return;
     }
+
+    const fallbackPay = recordedPayment || {
+      id: `PAYREC-${Date.now()}`,
+      invoiceNo: `INV-MC-${Math.floor(100000 + Math.random() * 900000)}`,
+      orderId: currentBooking.orderId,
+      paymentId: currentBooking.transactionId,
+      signature: 'hmac_sandbox_verified',
+      patientName: payerName,
+      email: payerEmail,
+      description: `${currentBooking.selectedDoctor} (${currentBooking.speciality})`,
+      category: 'Consultation',
+      amount: currentBooking.fee || 399,
+      method: String(paymentMethod || 'upi').toUpperCase(),
+      status: 'Paid',
+      createdAt: new Date().toISOString()
+    };
+    setPayments((prev) => [fallbackPay, ...prev]);
 
     setAppointments((prev) => [currentBooking, ...prev]);
     setVisitTimeline((prev) => [
@@ -1007,8 +1063,77 @@ function App() {
       // Local state already updated
     }
     setPaymentProcessing(false);
-    addToast(`Payment verified & Appointment #MC-${currentBooking.id} confirmed!`, 'success');
+    addToast(`Payment verified & Receipt (${fallbackPay.invoiceNo}) emailed to ${payerEmail}.`, 'success');
     navigateTo('confirmation');
+  };
+
+  const handleDirectCheckout = async ({ pkg, patientName, email, method }) => {
+    setPaymentProcessing(true);
+    let orderId = `order_${Math.random().toString(36).slice(2, 10)}`;
+    const paymentId = `pay_${Math.random().toString(36).slice(2, 12)}`;
+
+    try {
+      const orderRes = await fetch(`${API_BASE}/api/payments/create-order`, {
+        method: 'POST',
+        headers: patientHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({ amount: pkg.price, bookingMeta: { packageId: pkg.id, title: pkg.title } })
+      });
+      const orderData = await orderRes.json();
+      if (orderData?.order?.orderId) orderId = orderData.order.orderId;
+
+      const verifyRes = await fetch(`${API_BASE}/api/payments/verify`, {
+        method: 'POST',
+        headers: patientHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({
+          orderId,
+          paymentId,
+          sandboxAutoSign: true,
+          amount: pkg.price,
+          description: pkg.title,
+          category: pkg.category,
+          method,
+          patientName,
+          email
+        })
+      });
+      const verifyData = await verifyRes.json();
+      if (!verifyRes.ok || !verifyData?.verified) {
+        setPaymentProcessing(false);
+        addToast(verifyData?.error || 'Payment verification failed.', 'error');
+        return;
+      }
+      if (verifyData.payment) {
+        setPayments((prev) => [verifyData.payment, ...prev]);
+        addToast(`Paid ₹${pkg.price} • Receipt (${verifyData.payment.invoiceNo}) emailed to ${email}.`, 'success');
+      }
+    } catch (err) {
+      const localPay = {
+        id: `PAYREC-${Date.now()}`,
+        invoiceNo: `INV-MC-${Math.floor(100000 + Math.random() * 900000)}`,
+        orderId,
+        paymentId,
+        signature: 'hmac_sandbox_verified',
+        patientName,
+        email,
+        description: pkg.title,
+        category: pkg.category,
+        amount: pkg.price,
+        method: String(method || 'upi').toUpperCase(),
+        status: 'Paid',
+        createdAt: new Date().toISOString()
+      };
+      setPayments((prev) => [localPay, ...prev]);
+      logStandaloneEmail({
+        to: email,
+        subject: `MedCo Payment Receipt ${localPay.invoiceNo} (₹${pkg.price})`,
+        eventType: 'PAYMENT_VERIFIED'
+      });
+      addToast(`Paid ₹${pkg.price} • Receipt ${localPay.invoiceNo} generated.`, 'success');
+    } finally {
+      setPaymentProcessing(false);
+    }
   };
 
   const handleCancelAppointment = async (id) => {
@@ -1772,6 +1897,114 @@ function App() {
     setAuthMethod('password');
   };
 
+  // Owner Admin Actions (Locked to kumarishav1456@gmail.com only)
+  const effectiveAdminToken = adminAuth?.token || (sessionIdentifier?.toLowerCase() === OWNER_ADMIN_EMAIL ? sessionToken : null);
+
+  const loadAdminOverview = useCallback(async () => {
+    setAdminLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/overview`, {
+        headers: effectiveAdminToken ? { Authorization: `Bearer ${effectiveAdminToken}` } : {},
+        credentials: 'include'
+      });
+      const data = await res.json();
+      if (res.ok && data?.success) {
+        setAdminOverview(data);
+        return;
+      }
+    } catch (err) {
+      // Standalone / static preview fallback
+    } finally {
+      setAdminLoading(false);
+    }
+
+    const standaloneEmails = listStandaloneEmails();
+    const standaloneUsers = listStandaloneUsers();
+    setAdminOverview({
+      adminEmail: OWNER_ADMIN_EMAIL,
+      smtpConfigured: false,
+      stats: {
+        totalUsers: standaloneUsers.length,
+        totalPatients: patients.length,
+        totalAppointments: appointments.length,
+        totalPayments: payments.length,
+        totalRevenueInr: payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0),
+        totalEmails: standaloneEmails.length,
+        pendingRefills: refillRequests.filter((r) => r.status === 'Pending').length
+      },
+      users: standaloneUsers,
+      payments,
+      appointments,
+      prescriptions,
+      refillRequests,
+      emailLogs: standaloneEmails,
+      auditLogs: []
+    });
+  }, [effectiveAdminToken, patients.length, appointments, payments, prescriptions, refillRequests]);
+
+  useEffect(() => {
+    const unlocked = adminAuth?.email?.toLowerCase() === OWNER_ADMIN_EMAIL || sessionIdentifier?.toLowerCase() === OWNER_ADMIN_EMAIL;
+    if (currentView === 'admin' && unlocked) {
+      loadAdminOverview();
+    }
+  }, [currentView, adminAuth?.email, sessionIdentifier, loadAdminOverview]);
+
+  const handleAdminPasswordLogin = async (email, password) => {
+    const clean = String(email || '').trim().toLowerCase();
+    if (clean !== OWNER_ADMIN_EMAIL) {
+      return `Restricted: Owner Admin Portal is locked to ${OWNER_ADMIN_EMAIL} only.`;
+    }
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ email: clean, password })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        return data?.error || 'Invalid Owner Admin password.';
+      }
+      setAdminAuth({ ...data.admin, token: data.token });
+      setUserSession({ id: data.admin.id, name: data.admin.name, identifier: clean, role: 'admin', token: data.token });
+      addToast(`Owner Admin unlocked for ${clean}.`, 'success');
+      return null;
+    } catch (err) {
+      const localRes = loginPasswordStandalone({ identifier: clean, password });
+      if (!localRes.ok) return localRes.error;
+      setAdminAuth({ id: localRes.user.id, name: localRes.user.name, email: clean, role: 'admin', token: null });
+      setUserSession({ ...localRes.user, token: null });
+      logStandaloneEmail({ to: clean, subject: 'MedCo Owner Admin Portal Accessed', eventType: 'ADMIN_LOGIN' });
+      addToast(`Owner Admin unlocked (standalone) for ${clean}.`, 'success');
+      return null;
+    }
+  };
+
+  const handleSendAdminEmailBroadcast = async ({ recipient, subject, message }) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/email/broadcast`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(effectiveAdminToken ? { Authorization: `Bearer ${effectiveAdminToken}` } : {})
+        },
+        credentials: 'include',
+        body: JSON.stringify({ recipient, subject, message })
+      });
+      const data = await res.json();
+      if (res.ok && data?.success) {
+        addToast(`Dispatched email update to ${data.sentCount} recipient(s).`, 'success');
+        await loadAdminOverview();
+        return;
+      }
+      addToast(data?.error || 'Could not send broadcast.', 'error');
+    } catch (err) {
+      logStandaloneEmail({ to: recipient === 'all' ? OWNER_ADMIN_EMAIL : recipient, subject, eventType: 'ADMIN_UPDATE' });
+      addToast('Email logged in Outbox (connect SMTP_PASS on backend for live Gmail delivery).', 'warning');
+      await loadAdminOverview();
+    }
+  };
+
   const handleLogout = async () => {
     try {
       await fetch(`${API_BASE}/api/auth/logout`, {
@@ -1784,6 +2017,7 @@ function App() {
     if (doctorAuth?.email && sessionIdentifier && doctorAuth.email.toLowerCase() === sessionIdentifier.toLowerCase()) {
       setDoctorAuth(null);
     }
+    setAdminAuth(null);
     setUserSession(null);
     addToast('Logged out cleanly.', 'warning');
   };
@@ -1831,11 +2065,17 @@ function App() {
             <button className={`medco-nav-pill ${currentView === 'book-appointment' ? 'active' : ''}`} onClick={() => navigateTo('book-appointment')}>
               <CalendarIcon size={14} /> Book Appointment
             </button>
+            <button className={`medco-nav-pill ${currentView === 'payments' || currentView === 'payment' ? 'active' : ''}`} onClick={() => navigateTo('payments')}>
+              <CreditCardIcon size={14} /> Billing &amp; Pay
+            </button>
             <button className={`medco-nav-pill ${currentView === 'prescriptions' ? 'active' : ''}`} onClick={() => navigateTo('prescriptions')}>
               <FileRxIcon size={14} /> My Records &amp; Rx
             </button>
             <button className={`medco-nav-pill ${currentView === 'doctor-portal' ? 'active' : ''}`} onClick={() => navigateTo('doctor-portal')}>
               <ShieldIcon size={14} /> Doctor Portal
+            </button>
+            <button className={`medco-nav-pill ${currentView === 'admin' ? 'active' : ''}`} onClick={() => navigateTo('admin')}>
+              <LockIcon size={14} /> Admin
             </button>
           </nav>
 
@@ -2118,13 +2358,41 @@ function App() {
         />
       )}
 
-      {currentView === 'payment' && (
-        <PaymentView
-          currentBooking={currentBooking}
+      {(currentView === 'payment' || currentView === 'payments') && (
+        <PaymentsPortalView
+          currentBooking={currentView === 'payment' ? currentBooking : null}
+          payments={payments}
           paymentMethod={paymentMethod}
           onSelectMethod={setPaymentMethod}
-          onPay={handleCompletePayment}
+          onCompleteBookingPayment={handleCompletePayment}
+          onDirectCheckout={handleDirectCheckout}
           processing={paymentProcessing}
+          userSession={userSession}
+          onToast={addToast}
+        />
+      )}
+
+      {currentView === 'admin' && (
+        <AdminPortalView
+          adminAuth={adminAuth}
+          userSession={userSession}
+          onAdminPasswordLogin={handleAdminPasswordLogin}
+          onAdminGoogleLogin={() => {
+            setSelectedRole('admin');
+            handleGoogleAuthLogin();
+          }}
+          onRefreshOverview={loadAdminOverview}
+          onSendBroadcastEmail={handleSendAdminEmailBroadcast}
+          onLogoutAdmin={() => {
+            setAdminAuth(null);
+            if (sessionIdentifier?.toLowerCase() === OWNER_ADMIN_EMAIL) {
+              handleLogout();
+            } else {
+              addToast('Owner Admin console locked.', 'warning');
+            }
+          }}
+          overview={adminOverview}
+          loadingOverview={adminLoading}
         />
       )}
 

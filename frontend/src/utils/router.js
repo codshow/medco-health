@@ -7,6 +7,8 @@ export const VIEW_TO_PATH = {
   'verified-doctors': '/verified-doctors',
   'video-consult': '/video-consult',
   'doctor-portal': '/doctor-portal',
+  payments: '/billing',
+  admin: '/admin',
   payment: '/payment',
   confirmation: '/confirmation'
 };

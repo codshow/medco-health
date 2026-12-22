@@ -62,10 +62,25 @@ function requireAuth(req, res, next) {
   }
 }
 
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'kumarishav1456@gmail.com').trim().toLowerCase();
+
 function requireDoctor(req, res, next) {
   return requireAuth(req, res, () => {
-    if (!req.user || req.user.role !== 'doctor') {
+    if (!req.user || !['doctor', 'admin'].includes(req.user.role)) {
       return res.status(403).json({ success: false, error: 'Practitioner (doctor) privileges required.' });
+    }
+    return next();
+  });
+}
+
+function requireAdmin(req, res, next) {
+  return requireAuth(req, res, () => {
+    const id = String(req.user?.identifier || '').trim().toLowerCase();
+    if (!req.user || req.user.role !== 'admin' || id !== ADMIN_EMAIL) {
+      return res.status(403).json({
+        success: false,
+        error: `Restricted: Admin Console access is allowed only for ${ADMIN_EMAIL}.`
+      });
     }
     return next();
   });
@@ -132,11 +147,13 @@ function verifyPaymentSignature(orderId, paymentId, signature) {
 }
 
 module.exports = {
+  ADMIN_EMAIL,
   signToken,
   verifyToken,
   authenticateOptional,
   requireAuth,
   requireDoctor,
+  requireAdmin,
   securityHeadersMiddleware,
   createRateLimiter,
   createPaymentOrder,

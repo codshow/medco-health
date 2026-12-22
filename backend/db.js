@@ -11,7 +11,7 @@ const userSchema = new mongoose.Schema({
   name: String,
   identifier: { type: String, unique: true, required: true },
   passwordHash: String,
-  role: { type: String, enum: ['patient', 'doctor'], default: 'patient' },
+  role: { type: String, enum: ['patient', 'doctor', 'admin'], default: 'patient' },
   regId: String,
   available: { type: Boolean, default: true },
   createdAt: { type: Date, default: Date.now }
@@ -92,6 +92,37 @@ const auditSchema = new mongoose.Schema({
   timestamp: { type: String, default: () => new Date().toISOString() }
 });
 
+const paymentSchema = new mongoose.Schema({
+  id: String,
+  invoiceNo: String,
+  orderId: String,
+  paymentId: String,
+  signature: String,
+  patientName: String,
+  email: String,
+  description: String,
+  category: String,
+  amount: Number,
+  method: String,
+  status: { type: String, default: 'Paid' },
+  bookingId: String,
+  createdAt: String
+});
+
+const emailLogSchema = new mongoose.Schema({
+  id: String,
+  to: String,
+  subject: String,
+  eventType: String,
+  summary: String,
+  highlights: Array,
+  status: String,
+  messageId: String,
+  provider: String,
+  error: String,
+  timestamp: String
+});
+
 const Models = {
   User: mongoose.models.User || mongoose.model('User', userSchema),
   Patient: mongoose.models.Patient || mongoose.model('Patient', patientSchema),
@@ -99,15 +130,27 @@ const Models = {
   Prescription: mongoose.models.Prescription || mongoose.model('Prescription', prescriptionSchema),
   Refill: mongoose.models.Refill || mongoose.model('Refill', refillSchema),
   Appointment: mongoose.models.Appointment || mongoose.model('Appointment', appointmentSchema),
-  Audit: mongoose.models.Audit || mongoose.model('Audit', auditSchema)
+  Audit: mongoose.models.Audit || mongoose.model('Audit', auditSchema),
+  Payment: mongoose.models.Payment || mongoose.model('Payment', paymentSchema),
+  EmailLog: mongoose.models.EmailLog || mongoose.model('EmailLog', emailLogSchema)
 };
 
 function createDefaultSeed() {
   const doctorHash = bcrypt.hashSync('MedCo@2026', 10);
   const demoPatientHash = bcrypt.hashSync('Patient@2026', 10);
+  const adminEmail = (process.env.ADMIN_EMAIL || 'kumarishav1456@gmail.com').trim().toLowerCase();
+  const adminHash = bcrypt.hashSync(process.env.ADMIN_PASSWORD || 'MedCoAdmin@2026', 10);
   return {
     doctorAvailable: true,
     users: [
+      {
+        id: 'admin-owner',
+        name: 'Rishav Kumar (Owner Admin)',
+        identifier: adminEmail,
+        passwordHash: adminHash,
+        role: 'admin',
+        createdAt: new Date().toISOString()
+      },
       {
         id: 'doc-sharma',
         name: 'Dr. Sharma',
@@ -182,6 +225,8 @@ function createDefaultSeed() {
     ],
     refillRequests: [],
     appointments: [],
+    payments: [],
+    emailLogs: [],
     auditLogs: [],
     profiles: {
       'patient@medco.in': {
@@ -246,6 +291,29 @@ class DatabaseStore {
       this.data = createDefaultSeed();
       this.persistJson();
     }
+
+    // Ensure new collections & owner admin seed exist in upgraded JSON files
+    let changed = false;
+    if (!Array.isArray(this.data.payments)) { this.data.payments = []; changed = true; }
+    if (!Array.isArray(this.data.emailLogs)) { this.data.emailLogs = []; changed = true; }
+    if (!Array.isArray(this.data.users)) { this.data.users = []; changed = true; }
+    const adminEmail = (process.env.ADMIN_EMAIL || 'kumarishav1456@gmail.com').trim().toLowerCase();
+    const existingAdmin = this.data.users.find((u) => u.identifier.toLowerCase() === adminEmail);
+    if (!existingAdmin) {
+      this.data.users.unshift({
+        id: 'admin-owner',
+        name: 'Rishav Kumar (Owner Admin)',
+        identifier: adminEmail,
+        passwordHash: bcrypt.hashSync(process.env.ADMIN_PASSWORD || 'MedCoAdmin@2026', 10),
+        role: 'admin',
+        createdAt: new Date().toISOString()
+      });
+      changed = true;
+    } else if (existingAdmin.role !== 'admin') {
+      existingAdmin.role = 'admin';
+      changed = true;
+    }
+    if (changed) this.persistJson();
   }
 
   async seedMongoIfEmpty() {
@@ -509,6 +577,59 @@ class DatabaseStore {
       return Models.Audit.find().sort({ timestamp: -1 }).limit(30).lean();
     }
     return this.data.auditLogs.slice(0, 30);
+  }
+
+  async getAllUsers() {
+    const raw = this.mode === 'mongodb' ? await Models.User.find().lean() : (this.data.users || []);
+    return raw.map((u) => ({
+      id: u.id,
+      name: u.name,
+      identifier: u.identifier,
+      role: u.role,
+      regId: u.regId,
+      createdAt: u.createdAt
+    }));
+  }
+
+  async addPayment(paymentObj) {
+    if (this.mode === 'mongodb') {
+      return Models.Payment.create(paymentObj);
+    }
+    if (!Array.isArray(this.data.payments)) this.data.payments = [];
+    this.data.payments.unshift(paymentObj);
+    this.persistJson();
+    return paymentObj;
+  }
+
+  async getPayments(ownerEmail = null) {
+    const list = this.mode === 'mongodb'
+      ? await Models.Payment.find().sort({ createdAt: -1 }).lean()
+      : (this.data.payments || []);
+    if (!ownerEmail) return list;
+    const clean = String(ownerEmail).trim().toLowerCase();
+    return list.filter((p) => String(p.email || '').trim().toLowerCase() === clean);
+  }
+
+  async addEmailLog(emailRecord) {
+    if (this.mode === 'mongodb') {
+      return Models.EmailLog.create(emailRecord);
+    }
+    if (!Array.isArray(this.data.emailLogs)) this.data.emailLogs = [];
+    this.data.emailLogs.unshift(emailRecord);
+    if (this.data.emailLogs.length > 200) {
+      this.data.emailLogs.pop();
+    }
+    this.persistJson();
+    return emailRecord;
+  }
+
+  async getEmailLogs(recipientEmail = null) {
+    const list = this.mode === 'mongodb'
+      ? await Models.EmailLog.find().sort({ timestamp: -1 }).limit(100).lean()
+      : (this.data.emailLogs || []).slice(0, 100);
+    if (!recipientEmail) return list;
+    const clean = String(recipientEmail).trim().toLowerCase();
+    return list.filter((e) => String(e.to || '').trim().toLowerCase() === clean);
   }
 }
 

@@ -219,3 +219,14 @@ test('connects split two-column patient authentication with role chooser, JWT se
   fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
   expect(await screen.findByRole('button', { name: 'Log in' })).toBeInTheDocument();
 });
+
+test('opens Payment Portal and locks Admin Portal exclusively to kumarishav1456@gmail.com', () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: /Billing & Pay/i }));
+  expect(screen.getByText(/MedCo Payment Portal & Billing/i)).toBeInTheDocument();
+  expect(screen.getByText(/Verified Invoices & Receipts/i)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /^Admin$/i }));
+  expect(screen.getByText(/Admin Portal Sign-In/i)).toBeInTheDocument();
+  expect(screen.getByDisplayValue('kumarishav1456@gmail.com')).toHaveAttribute('readonly');
+});
