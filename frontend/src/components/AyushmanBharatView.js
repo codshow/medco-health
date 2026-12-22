@@ -83,17 +83,15 @@ export default function AyushmanBharatView({
 
   return (
     <div className="medco-section-wrap">
-      {/* Official Ayushman Bharat Banner */}
-      <div className="medco-surface" style={{ padding: '16px', marginBottom: '22px', borderTop: '4px solid #f59e0b' }}>
-        <div style={{ borderRadius: '10px', overflow: 'hidden', border: '1px solid var(--border-color)', background: '#ffffff', marginBottom: '16px' }}>
-          <img
-            src="/images/ayushman-banner.jpg"
-            alt="Ayushman Bharat Pradhan Mantri Jan Arogya Yojana Banner"
-            style={{ width: '100%', maxHeight: '280px', objectFit: 'contain', display: 'block', margin: '0 auto' }}
-          />
-        </div>
+      {/* Official Ayushman Bharat Full-Bleed Banner */}
+      <div className="medco-surface" style={{ padding: 0, overflow: 'hidden', marginBottom: '22px' }}>
+        <img
+          src="/images/ayushman-banner.jpg"
+          alt="Ayushman Bharat Pradhan Mantri Jan Arogya Yojana Banner"
+          style={{ width: '100%', height: 'auto', maxHeight: '340px', objectFit: 'cover', objectPosition: 'center', display: 'block' }}
+        />
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px', padding: '16px 20px', borderTop: '1px solid var(--border-color)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
             <img
               src="/images/ayushman-logo.png"

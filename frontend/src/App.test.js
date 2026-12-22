@@ -328,7 +328,7 @@ test('supports Ayushman Bharat ABHA ID linking and PM-JAY ₹0 cashless payment 
   expect(screen.getByAltText(/Ayushman Bharat PM-JAY Logo/i)).toHaveAttribute('src', '/images/ayushman-logo.png');
 
   // Dedicated Ayushman Bharat navbar option opens Ayushman Portal & links ABHA ID
-  fireEvent.click(screen.getByRole('button', { name: /Ayushman Bharat/i }));
+  fireEvent.click(screen.getByRole('button', { name: /^Ayushman Bharat$/i }));
   expect(screen.getByText(/Ayushman Bharat • PM-JAY & ABHA Portal/i)).toBeInTheDocument();
   fireEvent.change(screen.getByPlaceholderText(/91-4821-7390-1248/i), { target: { value: '91482173901248' } });
   fireEvent.change(screen.getByPlaceholderText(/yourname@abdm/i), { target: { value: 'rahul@abdm' } });
