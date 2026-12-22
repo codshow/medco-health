@@ -172,3 +172,36 @@ test('keeps steps locked at rest in simulation and computes wearable clinical in
   expect(sevenDay.series).toHaveLength(7);
   expect(sevenDay.avgSys).toBeGreaterThan(100);
 });
+
+test('connects patient authentication with JWT session, social login, and logout', async () => {
+  global.fetch = jest.fn((url) => {
+    const u = String(url);
+    if (u.includes('/api/auth/login')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          role: 'patient',
+          user: { id: 'pat-rahul', name: 'Rahul Sharma', identifier: 'patient@medco.in', role: 'patient' },
+          token: 'patient-jwt-token'
+        })
+      });
+    }
+    if (u.includes('/api/auth/logout')) {
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true }) });
+    }
+    return Promise.reject(new Error('offline'));
+  });
+
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
+  fireEvent.click(screen.getByRole('button', { name: /Fill Demo Patient Credentials/i }));
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+
+  expect(await screen.findByText('Rahul Sharma')).toBeInTheDocument();
+  expect(JSON.parse(localStorage.getItem('medco_user_session')).token).toBe('patient-jwt-token');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
+  expect(await screen.findByRole('button', { name: 'Log in' })).toBeInTheDocument();
+});

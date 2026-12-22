@@ -93,6 +93,19 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     });
     assert.equal(badPassRes.status, 401);
 
+    const meRes = await requestApp(app, 'GET', '/api/auth/me', {
+      headers: { Authorization: `Bearer ${patientToken}` }
+    });
+    assert.equal(meRes.status, 200);
+    assert.equal(meRes.json.user.identifier, 'testpatient@medco.in');
+
+    const socialRes = await requestApp(app, 'POST', '/api/auth/login', {
+      body: { provider: 'Google', name: 'Google User' }
+    });
+    assert.equal(socialRes.status, 200);
+    assert.equal(socialRes.json.user.identifier, 'google.user@medco.in');
+    assert.ok(socialRes.json.token);
+
     // 3. RBAC enforcement on Doctor routes (401 unauthenticated, 403 patient role)
     const unauthDoc = await requestApp(app, 'POST', '/api/doctor/status', {
       body: { available: false }

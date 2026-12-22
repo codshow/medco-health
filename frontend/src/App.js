@@ -20,6 +20,7 @@ import {
   SparklesIcon,
   StethoscopeIcon,
   SunIcon,
+  UserIcon,
   VideoIcon,
   WatchIcon
 } from './components/Icons';
@@ -111,6 +112,16 @@ function App() {
   const [loginForm, setLoginForm] = useState({ name: '', identifier: '', password: '', otp: '' });
   const [loginError, setLoginError] = useState('');
   const [otpSent, setOtpSent] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+
+  const sessionIdentifier = typeof userSession === 'string' ? userSession : userSession?.identifier || null;
+  const sessionToken = typeof userSession === 'object' && userSession ? userSession.token : null;
+  const sessionDisplayName = typeof userSession === 'object' && userSession ? (userSession.name || userSession.identifier) : userSession;
+
+  const patientHeaders = useCallback(() => ({
+    'Content-Type': 'application/json',
+    ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {})
+  }), [sessionToken]);
 
   // Emergency SOS, WebRTC Video Room & Active Rooms
   const [sosModal, setSosModal] = useState(false);
@@ -303,14 +314,59 @@ function App() {
       })
       .catch(() => {});
 
-    fetch(`${API_BASE}/api/profile?ownerId=${encodeURIComponent(userSession || 'patient@medco.in')}`)
+    fetch(`${API_BASE}/api/auth/me`, {
+      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+      credentials: 'include'
+    })
+      .then((res) => res.json().then((d) => ({ status: res.status, ok: res.ok, d })))
+      .then(({ status, ok, d }) => {
+        if (!active) return;
+        if (ok && d?.success && d.user) {
+          if (d.user.role === 'doctor') {
+            setDoctorAuth((prev) => prev || {
+              name: d.user.name,
+              email: d.user.identifier,
+              regId: d.user.regId || 'NMC-IND-48291',
+              token: sessionToken
+            });
+          } else {
+            setUserSession((prev) => ({
+              id: d.user.id,
+              name: d.user.name || d.user.identifier,
+              identifier: d.user.identifier,
+              role: d.user.role || 'patient',
+              token: (typeof prev === 'object' && prev?.token) || sessionToken || null
+            }));
+          }
+        } else if (status === 401 && sessionToken) {
+          setUserSession(null);
+        }
+      })
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/appointments`, { credentials: 'include' })
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d?.success && Array.isArray(d.appointments) && d.appointments.length > 0) {
+          setAppointments(d.appointments);
+        }
+      })
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/profile?ownerId=${encodeURIComponent(sessionIdentifier || 'patient@medco.in')}`, {
+      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+      credentials: 'include'
+    })
       .then((r) => r.json())
       .then((d) => {
         if (active && d?.success && d.profile) setProfile(d.profile);
       })
       .catch(() => {});
 
-    fetch(`${API_BASE}/api/prescriptions/adherence?ownerId=${encodeURIComponent(userSession || 'patient@medco.in')}`)
+    fetch(`${API_BASE}/api/prescriptions/adherence?ownerId=${encodeURIComponent(sessionIdentifier || 'patient@medco.in')}`, {
+      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+      credentials: 'include'
+    })
       .then((r) => r.json())
       .then((d) => {
         if (active && d?.success && d.adherence) setAdherenceMap(d.adherence);
@@ -320,7 +376,30 @@ function App() {
     return () => {
       active = false;
     };
-  }, [userSession, setPrescriptions, setDoctorAvailable, setRefillRequests, setProfile, setAdherenceMap]);
+  }, [sessionIdentifier, sessionToken, setUserSession, setDoctorAuth, setAppointments, setPrescriptions, setDoctorAvailable, setRefillRequests, setProfile, setAdherenceMap]);
+
+  // Sync verified Doctor Portal patient roster when authenticated as Doctor
+  useEffect(() => {
+    if (!doctorAuth?.token) return undefined;
+    let active = true;
+    fetch(`${API_BASE}/api/patients`, {
+      headers: { Authorization: `Bearer ${doctorAuth.token}` },
+      credentials: 'include'
+    })
+      .then((r) => r.json().then((d) => ({ status: r.status, ok: r.ok, d })))
+      .then(({ status, ok, d }) => {
+        if (!active) return;
+        if (status === 401 || status === 403) {
+          setDoctorAuth(null);
+        } else if (ok && d?.success && Array.isArray(d.patients) && d.patients.length > 0) {
+          setPatients(d.patients);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [doctorAuth?.token, setDoctorAuth, setPatients]);
 
   // Real-Time Server-Sent Events (SSE) Push Subscription
   useEffect(() => {
@@ -655,7 +734,12 @@ function App() {
 
   // Booking & Appointment Lifecycle Actions
   const openConsultModal = (specialityName = 'General Physician') => {
-    setConsultForm((prev) => ({ ...prev, speciality: normalizeDepartment(specialityName) }));
+    setConsultForm((prev) => ({
+      ...prev,
+      speciality: normalizeDepartment(specialityName),
+      patientName: prev.patientName || (typeof userSession === 'object' && userSession?.name ? userSession.name : ''),
+      contact: prev.contact || sessionIdentifier || ''
+    }));
     setConsultationModal(true);
   };
 
@@ -669,6 +753,8 @@ function App() {
       ...prev,
       speciality: normalized,
       selectedDoctor: chosenDoc,
+      patientName: prev.patientName || (typeof userSession === 'object' && userSession?.name ? userSession.name : ''),
+      contact: prev.contact || sessionIdentifier || '',
       date: prev.date >= todayDateString ? prev.date : todayDateString
     }));
     setAppointmentDateError(false);
@@ -698,7 +784,8 @@ function App() {
     try {
       await fetch(`${API_BASE}/api/appointments`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: patientHeaders(),
+        credentials: 'include',
         body: JSON.stringify(sessionPayload)
       });
     } catch (err) {
@@ -817,7 +904,8 @@ function App() {
     try {
       await fetch(`${API_BASE}/api/appointments`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: patientHeaders(),
+        credentials: 'include',
         body: JSON.stringify(currentBooking)
       });
     } catch (err) {
@@ -871,12 +959,13 @@ function App() {
   };
 
   const handleSaveProfile = async (patch) => {
-    const updated = { ...profile, ...patch };
+    const updated = { ...profile, ...patch, ownerId: sessionIdentifier || profile?.ownerId || 'patient@medco.in' };
     setProfile(updated);
     try {
       await fetch(`${API_BASE}/api/profile`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: patientHeaders(),
+        credentials: 'include',
         body: JSON.stringify(updated)
       });
     } catch (err) {
@@ -905,8 +994,9 @@ function App() {
     try {
       await fetch(`${API_BASE}/api/prescriptions/adherence`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ownerId: userSession || 'patient@medco.in', doseKey, taken })
+        headers: patientHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({ ownerId: sessionIdentifier || 'patient@medco.in', doseKey, taken })
       });
     } catch (err) {
       // Local saved
@@ -1213,40 +1303,59 @@ function App() {
     e.preventDefault();
     const phoneRegex = /^[6-9]\d{9}$/;
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const cleanId = loginForm.identifier.trim();
 
     if (loginMethod === 'otp') {
-      if (!phoneRegex.test(loginForm.identifier.trim())) {
+      if (!phoneRegex.test(cleanId)) {
         setLoginError('Enter a valid 10-digit Indian mobile number.');
         return;
       }
       if (!otpSent) {
-        setOtpSent(true);
+        setAuthLoading(true);
+        setLoginError('');
         try {
           const otpRes = await fetch(`${API_BASE}/api/auth/otp/request`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ identifier: loginForm.identifier.trim() })
+            body: JSON.stringify({ identifier: cleanId })
           });
           const otpData = await otpRes.json();
+          if (!otpRes.ok || !otpData?.success) {
+            setLoginError(otpData?.error || 'Could not dispatch OTP.');
+            return;
+          }
+          setOtpSent(true);
           addToast(
             otpData?.demoOtp
               ? `OTP dispatched (Demo OTP: ${otpData.demoOtp})`
-              : `OTP dispatched to ${loginForm.identifier}.`,
+              : `OTP dispatched to ${cleanId}.`,
             'success'
           );
         } catch (err) {
-          addToast('OTP dispatched (Offline Demo OTP: 123456).', 'success');
+          setOtpSent(true);
+          addToast('Offline Demo OTP: 123456', 'warning');
+        } finally {
+          setAuthLoading(false);
         }
         return;
       }
+      if (!/^\d{6}$/.test(loginForm.otp.trim())) {
+        setLoginError('Enter the 6-digit verification OTP.');
+        return;
+      }
     } else {
-      if (!emailRegex.test(loginForm.identifier.trim()) && !phoneRegex.test(loginForm.identifier.trim())) {
+      if (!emailRegex.test(cleanId) && !phoneRegex.test(cleanId)) {
         setLoginError('Enter a valid email address or 10-digit phone number.');
+        return;
+      }
+      if (String(loginForm.password || '').length < 6) {
+        setLoginError('Password must be at least 6 characters.');
         return;
       }
     }
 
     setLoginError('');
+    setAuthLoading(true);
     const endpoint = modalType === 'signup' && loginMethod === 'password' ? '/api/auth/register' : '/api/auth/login';
     try {
       const res = await fetch(`${API_BASE}${endpoint}`, {
@@ -1254,33 +1363,106 @@ function App() {
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          name: loginForm.name || loginForm.identifier,
-          identifier: loginForm.identifier.trim(),
+          name: loginForm.name.trim() || cleanId,
+          identifier: cleanId,
           password: loginForm.password,
-          otp: loginForm.otp,
+          otp: loginForm.otp.trim(),
           method: loginMethod
         })
       });
       const data = await res.json();
-      if (!res.ok && data?.error) {
-        setLoginError(data.error);
+      if (!res.ok || !data?.success) {
+        setLoginError(data?.error || 'Authentication failed. Check your credentials.');
         return;
       }
-    } catch (err) {
-      // Offline fallback allowed
-    }
 
-    setUserSession(loginForm.identifier.trim());
-    addToast(`${modalType === 'signup' ? 'Registered & signed in' : 'Signed in'} as ${loginForm.identifier.trim()}.`, 'success');
-    setModalType(null);
-    setLoginForm({ name: '', identifier: '', password: '', otp: '' });
-    setOtpSent(false);
+      const authenticatedUser = {
+        id: data.user?.id || cleanId,
+        name: data.user?.name || loginForm.name.trim() || cleanId,
+        identifier: data.user?.identifier || cleanId,
+        role: data.role || data.user?.role || 'patient',
+        token: data.token || null
+      };
+      setUserSession(authenticatedUser);
+      if (authenticatedUser.role === 'doctor') {
+        setDoctorAuth({
+          name: authenticatedUser.name,
+          email: authenticatedUser.identifier,
+          regId: data.user?.regId || 'NMC-IND-48291',
+          token: data.token
+        });
+      }
+      addToast(`${modalType === 'signup' ? 'Registered & signed in' : 'Signed in'} as ${authenticatedUser.name}.`, 'success');
+      setModalType(null);
+      setLoginForm({ name: '', identifier: '', password: '', otp: '' });
+      setOtpSent(false);
+    } catch (err) {
+      const isDemoPatient = cleanId.toLowerCase() === 'patient@medco.in' && loginForm.password === 'Patient@2026';
+      const isOfflineOtp = loginMethod === 'otp' && loginForm.otp.trim() === '123456';
+      if (isDemoPatient || isOfflineOtp) {
+        setUserSession({ id: 'offline-demo', name: isDemoPatient ? 'Rahul Sharma' : cleanId, identifier: cleanId, role: 'patient', token: null });
+        addToast(`Signed in (offline mode) as ${cleanId}.`, 'warning');
+        setModalType(null);
+        setLoginForm({ name: '', identifier: '', password: '', otp: '' });
+        setOtpSent(false);
+      } else {
+        setLoginError('Cannot reach authentication server on port 5001. Start backend or use demo patient@medco.in / Patient@2026.');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
   };
 
-  const handleSocialLogin = (provider) => {
-    setUserSession(`${provider} User`);
-    addToast(`Authenticated with ${provider}.`, 'success');
-    setModalType(null);
+  const handleSocialLogin = async (provider) => {
+    setAuthLoading(true);
+    setLoginError('');
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          provider,
+          identifier: `${provider.toLowerCase()}.user@medco.in`,
+          name: `${provider} User`
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setLoginError(data?.error || `${provider} sign-in failed.`);
+        return;
+      }
+      setUserSession({
+        id: data.user?.id || `${provider.toLowerCase()}.user@medco.in`,
+        name: data.user?.name || `${provider} User`,
+        identifier: data.user?.identifier || `${provider.toLowerCase()}.user@medco.in`,
+        role: data.role || 'patient',
+        provider,
+        token: data.token || null
+      });
+      addToast(`Authenticated with ${provider}.`, 'success');
+      setModalType(null);
+    } catch (err) {
+      setLoginError(`Cannot reach authentication server for ${provider} sign-in.`);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await fetch(`${API_BASE}/api/auth/logout`, {
+        method: 'POST',
+        credentials: 'include'
+      });
+    } catch (err) {
+      // Clear local session regardless
+    }
+    if (doctorAuth?.email && sessionIdentifier && doctorAuth.email.toLowerCase() === sessionIdentifier.toLowerCase()) {
+      setDoctorAuth(null);
+    }
+    setUserSession(null);
+    addToast('Logged out cleanly.', 'warning');
   };
 
   const hasHeroTelemetry = watchStatus.connected || watchStatus.disconnectedNotice || watchStatus.source === 'webhook';
@@ -1368,13 +1550,29 @@ function App() {
 
             {userSession ? (
               <>
-                <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)' }}>{userSession}</span>
-                <button className="medco-btn-login" onClick={() => { setUserSession(null); addToast('Logged out.', 'warning'); }}>Log out</button>
+                <span
+                  title={sessionIdentifier || sessionDisplayName}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    color: 'var(--text-heading)',
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-color)',
+                    borderRadius: '9999px',
+                    padding: '5px 10px'
+                  }}
+                >
+                  <UserIcon size={14} /> {sessionDisplayName}
+                </span>
+                <button className="medco-btn-login" onClick={handleLogout}>Log out</button>
               </>
             ) : (
               <>
-                <button className="medco-btn-login" onClick={() => { setModalType('login'); setLoginMethod('password'); setLoginError(''); }}>Log in</button>
-                <button className="medco-btn-signup" onClick={() => { setModalType('signup'); setLoginMethod('password'); setLoginError(''); }}>Sign up</button>
+                <button className="medco-btn-login" onClick={() => { setModalType('login'); setLoginMethod('password'); setLoginError(''); setOtpSent(false); }}>Log in</button>
+                <button className="medco-btn-signup" onClick={() => { setModalType('signup'); setLoginMethod('password'); setLoginError(''); setOtpSent(false); }}>Sign up</button>
               </>
             )}
           </div>
@@ -1998,8 +2196,14 @@ function App() {
 
             {loginError && <div style={{ color: '#ef4444', fontSize: '11px', marginBottom: '10px', fontWeight: 500 }}>{loginError}</div>}
 
-            <button type="submit" className="medco-btn-primary" style={{ width: '100%', borderRadius: '8px', marginBottom: '10px', marginTop: '8px' }}>
-              {loginMethod === 'otp' && !otpSent ? 'Send OTP' : 'Continue'}
+            <button type="submit" disabled={authLoading} className="medco-btn-primary" style={{ width: '100%', borderRadius: '8px', marginBottom: '10px', marginTop: '8px', opacity: authLoading ? 0.7 : 1 }}>
+              {authLoading
+                ? 'Authenticating...'
+                : loginMethod === 'otp' && !otpSent
+                ? 'Send OTP'
+                : modalType === 'signup'
+                ? 'Create Account'
+                : 'Continue'}
             </button>
 
             {modalType === 'login' && loginMethod === 'password' && (
@@ -2021,12 +2225,38 @@ function App() {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '14px' }}>
-            <button className="medco-btn-secondary" style={{ width: '100%', padding: '9px', borderRadius: '8px' }} onClick={() => handleSocialLogin('Google')}>
+            <button type="button" disabled={authLoading} className="medco-btn-secondary" style={{ width: '100%', padding: '9px', borderRadius: '8px' }} onClick={() => handleSocialLogin('Google')}>
               Continue with Google
             </button>
-            <button className="medco-btn-secondary" style={{ width: '100%', padding: '9px', borderRadius: '8px' }} onClick={() => handleSocialLogin('Apple')}>
+            <button type="button" disabled={authLoading} className="medco-btn-secondary" style={{ width: '100%', padding: '9px', borderRadius: '8px' }} onClick={() => handleSocialLogin('Apple')}>
               Continue with Apple
             </button>
+          </div>
+
+          <div style={{ textAlign: 'center', fontSize: '12.5px', color: 'var(--text-muted)', marginBottom: '8px' }}>
+            {modalType === 'login' ? (
+              <>
+                New to MedCo?{' '}
+                <button
+                  type="button"
+                  onClick={() => { setModalType('signup'); setLoginMethod('password'); setLoginError(''); setOtpSent(false); }}
+                  style={{ background: 'none', border: 'none', color: 'var(--bg-accent)', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                >
+                  Create an account
+                </button>
+              </>
+            ) : (
+              <>
+                Already have an account?{' '}
+                <button
+                  type="button"
+                  onClick={() => { setModalType('login'); setLoginError(''); setOtpSent(false); }}
+                  style={{ background: 'none', border: 'none', color: 'var(--bg-accent)', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                >
+                  Log in
+                </button>
+              </>
+            )}
           </div>
 
           <button className="medco-btn-login" style={{ width: '100%', border: 'none' }} onClick={() => setModalType(null)}>

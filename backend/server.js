@@ -305,7 +305,7 @@ async function createApp({ dbFile } = {}) {
     return res.status(201).json({
       success: true,
       role: 'patient',
-      user: { name: user.name, identifier: user.identifier, role: 'patient' },
+      user: { id: user.id, name: user.name, identifier: user.identifier, role: 'patient' },
       token
     });
   });
@@ -326,8 +326,9 @@ async function createApp({ dbFile } = {}) {
   });
 
   app.post('/api/auth/login', authLimiter, async (req, res) => {
-    const { email, identifier, password, otp, method, provider } = req.body || {};
-    const target = String(identifier || email || provider || '').trim().toLowerCase();
+    const { email, identifier, name, password, otp, method, provider } = req.body || {};
+    const rawTarget = identifier || email || (provider ? `${String(provider).toLowerCase()}.user@medco.in` : '');
+    const target = String(rawTarget).trim().toLowerCase();
 
     if (!target) {
       return res.status(400).json({ success: false, error: 'Identifier or provider is required.' });
@@ -343,11 +344,11 @@ async function createApp({ dbFile } = {}) {
       }
       if (record) otpStore.delete(target);
       if (!user) {
-        user = await db.createUser({ name: target, identifier: target, passwordHash: null, role: 'patient' });
+        user = await db.createUser({ name: name || target, identifier: target, passwordHash: null, role: 'patient' });
       }
     } else if (provider) {
       if (!user) {
-        user = await db.createUser({ name: `${provider} User`, identifier: target, passwordHash: null, role: 'patient' });
+        user = await db.createUser({ name: name || `${provider} User`, identifier: target, passwordHash: null, role: 'patient' });
       }
     } else {
       if (!user || !user.passwordHash || !bcrypt.compareSync(String(password || ''), user.passwordHash)) {
@@ -356,7 +357,13 @@ async function createApp({ dbFile } = {}) {
     }
 
     const role = user?.role || 'patient';
-    const token = signToken({ id: user?.id || target, identifier: target, name: user?.name || target, role });
+    const token = signToken({
+      id: user?.id || target,
+      identifier: target,
+      name: user?.name || target,
+      role,
+      ...(user?.regId ? { regId: user.regId } : {})
+    });
 
     res.cookie('medco_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 12 * 3600 * 1000 });
     await db.logAudit({ actor: target, role, action: 'USER_LOGIN', detail: `Authenticated via ${method || provider || 'password'}` });
@@ -364,7 +371,7 @@ async function createApp({ dbFile } = {}) {
     return res.json({
       success: true,
       role,
-      user: { name: user?.name || target, identifier: target, role },
+      user: { id: user?.id || target, name: user?.name || target, identifier: target, role, ...(user?.regId ? { regId: user.regId } : {}) },
       message: `Successfully authenticated ${target}`,
       token
     });
