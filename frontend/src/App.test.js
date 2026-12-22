@@ -213,7 +213,8 @@ test('connects split two-column patient authentication with role chooser, JWT se
   fireEvent.click(screen.getByRole('button', { name: /Fill Demo Patient Credentials/i }));
   fireEvent.click(screen.getByRole('button', { name: /Sign In →/i }));
 
-  expect(await screen.findByText('Rahul Sharma')).toBeInTheDocument();
+  const userMentions = await screen.findAllByText(/Rahul Sharma/i);
+  expect(userMentions.length).toBeGreaterThanOrEqual(2);
   expect(JSON.parse(localStorage.getItem('medco_user_session')).token).toBe('patient-jwt-token');
 
   fireEvent.click(screen.getByRole('button', { name: 'Log out' }));

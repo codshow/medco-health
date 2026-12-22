@@ -2213,6 +2213,12 @@ function App() {
         <>
           <section className="medco-hero">
             <div>
+              {userSession && sessionDisplayName && (
+                <div className="medco-hero-greeting" role="status">
+                  <span>{greeting || 'Welcome back'},</span>
+                  <strong>{sessionDisplayName}</strong>
+                </div>
+              )}
               <div className="medco-eyebrow">
                 <span className={`medco-pulse-dot ${heroAlert.isAbnormal ? 'alert' : ''}`} />
                 {watchStatus.connected ? `Smartwatch Connected • ${watchStatus.deviceName}` : 'Wearable BLE & Clinical Telemetry'}
