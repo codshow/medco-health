@@ -102,6 +102,9 @@ function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef(null);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const notificationsRef = useRef(null);
+  const [legalModal, setLegalModal] = useState(null);
   const [consentAccepted, setConsentAccepted] = usePersistedState('medco_privacy_consent', false);
   const [userSession, setUserSession] = usePersistedState('medco_user_session', null);
   const [backendOnline, setBackendOnline] = useState(false);
@@ -367,7 +370,7 @@ function App() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
-            body: JSON.stringify({ provider: 'Google', identifier: email, name, role: roleHint })
+            body: JSON.stringify({ provider: 'Google', identifier: email, name, googleAccessToken: accessToken, role: roleHint })
           });
           const data = await res.json();
           if (res.ok && data?.success && active) {
@@ -1905,7 +1908,7 @@ function App() {
 
   const handleGoogleAuthLogin = async () => {
     setLoginError('');
-    const completeGoogleSignIn = async (name, email) => {
+    const completeGoogleSignIn = async (name, email, googleAccessToken = null) => {
       setAuthLoading(true);
       try {
         const res = await fetch(`${API_BASE}/api/auth/login`, {
@@ -1916,6 +1919,7 @@ function App() {
             provider: 'Google',
             identifier: email,
             name,
+            ...(googleAccessToken ? { googleAccessToken } : {}),
             role: selectedRole
           })
         });
@@ -1978,7 +1982,7 @@ function App() {
               });
               const u = await uRes.json();
               if (!u?.email) throw new Error('Email permission not granted');
-              await completeGoogleSignIn(u.name || u.email.split('@')[0], u.email);
+              await completeGoogleSignIn(u.name || u.email.split('@')[0], u.email, tokenResp.access_token);
             } catch (e) {
               setLoginError(`Could not retrieve Google profile: ${e?.message || 'network error'}`);
             }
@@ -2058,14 +2062,20 @@ function App() {
   useDomAutoTranslate(lang, currentView, API_BASE);
 
   useEffect(() => {
-    if (!profileMenuOpen) return undefined;
+    if (!profileMenuOpen && !notificationsOpen) return undefined;
     const handleOutside = (e) => {
       if (profileMenuRef.current && !profileMenuRef.current.contains(e.target)) {
         setProfileMenuOpen(false);
       }
+      if (notificationsRef.current && !notificationsRef.current.contains(e.target)) {
+        setNotificationsOpen(false);
+      }
     };
     const handleEsc = (e) => {
-      if (e.key === 'Escape') setProfileMenuOpen(false);
+      if (e.key === 'Escape') {
+        setProfileMenuOpen(false);
+        setNotificationsOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('keydown', handleEsc);
@@ -2073,7 +2083,7 @@ function App() {
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleEsc);
     };
-  }, [profileMenuOpen]);
+  }, [profileMenuOpen, notificationsOpen]);
 
   // Owner Admin Actions (Locked to kumarishav1456@gmail.com only)
   const effectiveAdminToken = adminAuth?.token || (sessionIdentifier?.toLowerCase() === OWNER_ADMIN_EMAIL ? sessionToken : null);
@@ -2265,19 +2275,71 @@ function App() {
           </nav>
 
           <div className="medco-btn-group">
-            <button
-              type="button"
-              className="medco-theme-btn"
-              title="Notifications & Clinical Alerts"
-              onClick={() => navigateTo(heroAlert.isAbnormal ? 'vitals' : (doctorAuth ? 'doctor-portal' : 'prescriptions'))}
-            >
-              <BellIcon size={15} />
-              {pendingAlertsCount > 0 && (
-                <span style={{ background: '#ef4444', color: '#fff', borderRadius: '9999px', padding: '1px 6px', fontSize: '10px', fontWeight: 700 }}>
-                  {pendingAlertsCount}
-                </span>
+            <div className="medco-user-menu-wrap" ref={notificationsRef}>
+              <button
+                type="button"
+                className="medco-theme-btn"
+                title="Clinical Notifications & Updates"
+                aria-label="Notifications"
+                aria-expanded={notificationsOpen}
+                onClick={() => setNotificationsOpen((o) => !o)}
+              >
+                <BellIcon size={15} />
+                {pendingAlertsCount > 0 && (
+                  <span style={{ background: '#ef4444', color: '#fff', borderRadius: '9999px', padding: '1px 6px', fontSize: '10px', fontWeight: 700 }}>
+                    {pendingAlertsCount}
+                  </span>
+                )}
+              </button>
+
+              {notificationsOpen && (
+                <div className="medco-notif-popover" role="region" aria-label="Notification Center">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '8px', borderBottom: '1px solid var(--border-color)', marginBottom: '6px' }}>
+                    <strong style={{ fontSize: '13px', color: 'var(--text-heading)' }}>Clinical Notification Center</strong>
+                    <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 700 }}>{pendingAlertsCount} active</span>
+                  </div>
+                  <div style={{ display: 'grid', gap: '6px', maxHeight: '260px', overflowY: 'auto' }}>
+                    {heroAlert.isAbnormal && (
+                      <button
+                        type="button"
+                        className="medco-user-menu-item"
+                        style={{ background: 'var(--bg-red-soft)' }}
+                        onClick={() => { setNotificationsOpen(false); navigateTo('vitals'); }}
+                      >
+                        <AlertIcon size={14} /> Smartwatch Alert: Check Live BP/HR
+                      </button>
+                    )}
+                    {refillRequests.filter((r) => r.status === 'Pending').map((req) => (
+                      <button
+                        key={req.id}
+                        type="button"
+                        className="medco-user-menu-item"
+                        onClick={() => { setNotificationsOpen(false); navigateTo(doctorAuth ? 'doctor-portal' : 'prescriptions'); }}
+                      >
+                        <FileRxIcon size={14} /> Pending Refill: {req.rxId} ({req.medication})
+                      </button>
+                    ))}
+                    {payments.slice(0, 2).map((pay) => (
+                      <button
+                        key={pay.id || pay.paymentId}
+                        type="button"
+                        className="medco-user-menu-item"
+                        onClick={() => { setNotificationsOpen(false); navigateTo('payments'); }}
+                      >
+                        <CreditCardIcon size={14} /> Receipt {pay.invoiceNo} • ₹{pay.amount} ({pay.method})
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="medco-user-menu-item"
+                      onClick={() => { setNotificationsOpen(false); navigateTo('ayushman'); }}
+                    >
+                      <ShieldIcon size={14} /> Ayushman PM-JAY ₹5L Cashless Ready
+                    </button>
+                  </div>
+                </div>
               )}
-            </button>
+            </div>
 
             <label className="medco-lang-pill" title="View Website in Other Languages">
               <GlobeIcon size={14} />
@@ -3173,8 +3235,66 @@ function App() {
         </div>
       )}
 
+      {legalModal && (
+        <AccessibleModal
+          open={Boolean(legalModal)}
+          onClose={() => setLegalModal(null)}
+          title={
+            legalModal === 'privacy'
+              ? 'MedCo Privacy & DPDP Telemetry Policy'
+              : legalModal === 'terms'
+              ? 'Terms of Service & Clinical Disclaimer'
+              : legalModal === 'telemedicine'
+              ? 'Telemedicine Informed Consent'
+              : 'Ayushman Bharat PM-JAY & Payment Refund Policy'
+          }
+        >
+          <div style={{ fontSize: '13.5px', color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: '16px' }}>
+            {legalModal === 'privacy' && (
+              <>
+                <p><strong>Data Encryption &amp; Minimal Collection:</strong> Smartwatch BLE heart rate, blood pressure, and SpO2 streams are processed solely for clinical triage, trend analytics, and practitioner consultation.</p>
+                <p><strong>Role-Based Isolation:</strong> Patient appointments and billing invoices are scoped exclusively to the authenticated patient, treating practitioners, and verified platform audit logs.</p>
+              </>
+            )}
+            {legalModal === 'terms' && (
+              <>
+                <p><strong>Preliminary AI Guidance:</strong> The MedCo Personal Nurse AI suggests conservative OTC relief and department routing for mild symptoms. It does not replace physical physician examination or emergency hospital care.</p>
+                <p><strong>Emergency Protocol:</strong> In case of chest pain, severe dyspnea, or critical vital spikes, immediately contact Indian emergency services at <strong>112 / 108</strong>.</p>
+              </>
+            )}
+            {legalModal === 'telemedicine' && (
+              <>
+                <p><strong>2-Way WebRTC Video Consults:</strong> Live video/audio streams operate peer-to-peer with optional smartwatch vitals sharing, aligned with Telemedicine Practice Guidelines (India).</p>
+                <p>Verified medical practitioners (NMC registered) retain sole authority to issue or modify digital prescriptions (Rx).</p>
+              </>
+            )}
+            {legalModal === 'refund' && (
+              <>
+                <p><strong>Appointments &amp; Consultations:</strong> Cancelled appointments immediately release clinic slots. Verified online payments are logged with HMAC-SHA256 transaction signatures and official PDF tax receipts.</p>
+                <p><strong>Ayushman Bharat (PM-JAY):</strong> Eligible ABHA / PM-JAY beneficiaries receive ₹0 cashless consultations inside Academic Sandbox Mode.</p>
+              </>
+            )}
+          </div>
+          <button type="button" className="medco-btn-primary" style={{ width: '100%' }} onClick={() => setLegalModal(null)}>
+            Close
+          </button>
+        </AccessibleModal>
+      )}
+
       <footer className="medco-footer">
-        MedCo Smart Healthcare &amp; Smartwatch Telemetry Platform • Clinical Edition 2.0
+        <div className="medco-footer-inner">
+          <div>
+            <strong style={{ color: 'var(--text-heading)' }}>MedCo Smart Healthcare &amp; Telemetry Platform</strong> • Clinical Edition 2.0
+            <span style={{ marginLeft: '10px', color: 'var(--text-muted)' }}>Emergency Helpline: 112 / 108</span>
+          </div>
+          <div className="medco-footer-links">
+            <button type="button" className="medco-footer-link" onClick={() => setLegalModal('privacy')}>Privacy Policy</button>
+            <button type="button" className="medco-footer-link" onClick={() => setLegalModal('terms')}>Terms &amp; Disclaimer</button>
+            <button type="button" className="medco-footer-link" onClick={() => setLegalModal('telemedicine')}>Telemedicine Consent</button>
+            <button type="button" className="medco-footer-link" onClick={() => setLegalModal('refund')}>PM-JAY &amp; Refund Policy</button>
+            <button type="button" className="medco-footer-link" onClick={() => navigateTo('ayushman')}>Ayushman Portal</button>
+          </div>
+        </div>
       </footer>
     </div>
   );

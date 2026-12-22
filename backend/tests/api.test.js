@@ -327,6 +327,21 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.equal(pmjayVerifyRes.json.payment.amount, 0);
     assert.equal(pmjayVerifyRes.json.payment.status, 'PM-JAY Cashless Approved');
 
+    // Per-user privacy scoping on appointments & payments
+    const unauthAppts = await requestApp(app, 'GET', '/api/appointments');
+    assert.equal(unauthAppts.status, 200);
+    assert.equal(unauthAppts.json.appointments.length, 0);
+
+    const unauthPay = await requestApp(app, 'GET', '/api/payments');
+    assert.equal(unauthPay.status, 200);
+    assert.equal(unauthPay.json.payments.length, 0);
+
+    const scopedPay = await requestApp(app, 'GET', '/api/payments', {
+      headers: { Authorization: `Bearer ${patientToken}` }
+    });
+    assert.equal(scopedPay.status, 200);
+    assert.ok(scopedPay.json.payments.every((p) => p.email === 'testpatient@medco.in'));
+
     const overviewRes = await requestApp(app, 'GET', '/api/admin/overview', {
       headers: { Authorization: `Bearer ${adminToken}` }
     });

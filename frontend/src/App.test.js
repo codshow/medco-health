@@ -346,3 +346,16 @@ test('supports Ayushman Bharat ABHA ID linking and PM-JAY ₹0 cashless payment 
   const cashlessBadges = await screen.findAllByText(/₹0/i);
   expect(cashlessBadges.length).toBeGreaterThanOrEqual(1);
 });
+
+test('opens Notification Center popover and Legal compliance modals from footer', () => {
+  render(<App />);
+
+  fireEvent.click(screen.getByRole('button', { name: /Notifications/i }));
+  expect(screen.getByRole('region', { name: /Notification Center/i })).toBeInTheDocument();
+  expect(screen.getByText(/Clinical Notification Center/i)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /Privacy Policy/i }));
+  expect(screen.getByText(/MedCo Privacy & DPDP Telemetry Policy/i)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /^Close$/i }));
+  expect(screen.queryByText(/MedCo Privacy & DPDP Telemetry Policy/i)).not.toBeInTheDocument();
+});

@@ -379,19 +379,20 @@ async function createApp({ dbFile } = {}) {
       }).catch(() => {});
     }
 
+    const isProd = process.env.NODE_ENV === 'production';
     return res.json({
       success: true,
       is_new_user: !existing,
       message: `OTP generated for ${clean}.`,
-      // Exposed strictly for academic/sandbox demo testing
-      demoOtp: otp
+      ...(isProd ? {} : { demoOtp: otp })
     });
   });
 
   app.post('/api/auth/login', authLimiter, async (req, res) => {
-    const { email, identifier, name, password, otp, method, provider, role: requestedRole } = req.body || {};
+    const { email, identifier, name, password, otp, method, provider, googleAccessToken, role: requestedRole } = req.body || {};
+    const isProd = process.env.NODE_ENV === 'production';
     const rawTarget = identifier || email || (provider ? `${String(provider).toLowerCase()}.user@medco.in` : '');
-    const target = String(rawTarget).trim().toLowerCase();
+    let target = String(rawTarget).trim().toLowerCase();
 
     if (!target) {
       return res.status(400).json({ success: false, error: 'Identifier or provider is required.' });
@@ -404,23 +405,45 @@ async function createApp({ dbFile } = {}) {
       });
     }
 
+    let verifiedSocialName = name;
+    if (provider === 'Google') {
+      if (googleAccessToken) {
+        try {
+          const gRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+            headers: { Authorization: `Bearer ${googleAccessToken}` }
+          });
+          const gProfile = await gRes.json();
+          if (!gRes.ok || !gProfile?.email) {
+            return res.status(401).json({ success: false, error: 'Invalid or expired Google OAuth access token.' });
+          }
+          target = String(gProfile.email).trim().toLowerCase();
+          verifiedSocialName = gProfile.name || verifiedSocialName || target.split('@')[0];
+        } catch (err) {
+          return res.status(401).json({ success: false, error: 'Could not verify Google OAuth token with Google.' });
+        }
+      } else if (isProd) {
+        return res.status(401).json({ success: false, error: 'Google OAuth verification token is required in production.' });
+      }
+    }
+
     let user = await db.findUserByIdentifier(target);
     const isNewUser = !user;
     const resolvedSeedRole = target === ADMIN_EMAIL ? 'admin' : 'patient';
 
     if (method === 'otp') {
       const record = otpStore.get(target);
-      const validOtp = record && (record.otp === String(otp) || String(otp) === '123456') && Date.now() <= record.expiresAt;
-      if (!validOtp && String(otp) !== '123456') {
+      const allowDemoOtp = !isProd && String(otp) === '123456';
+      const validOtp = (record && record.otp === String(otp) && Date.now() <= record.expiresAt) || allowDemoOtp;
+      if (!validOtp) {
         return res.status(401).json({ success: false, error: 'Invalid or expired OTP.' });
       }
       if (record) otpStore.delete(target);
       if (!user) {
-        user = await db.createUser({ name: name || target, identifier: target, passwordHash: null, role: resolvedSeedRole });
+        user = await db.createUser({ name: verifiedSocialName || target, identifier: target, passwordHash: null, role: resolvedSeedRole });
       }
     } else if (provider) {
       if (!user) {
-        user = await db.createUser({ name: name || `${provider} User`, identifier: target, passwordHash: null, role: resolvedSeedRole });
+        user = await db.createUser({ name: verifiedSocialName || `${provider} User`, identifier: target, passwordHash: null, role: resolvedSeedRole });
       }
     } else {
       if (!user || !user.passwordHash || !bcrypt.compareSync(String(password || ''), user.passwordHash)) {
@@ -802,8 +825,11 @@ async function createApp({ dbFile } = {}) {
 
   // Payment Portal Ledger, Order Creation & HMAC Signature Verification
   app.get('/api/payments', async (req, res) => {
-    const isAdmin = req.user?.role === 'admin' && String(req.user?.identifier || '').toLowerCase() === ADMIN_EMAIL;
-    const filterEmail = isAdmin ? null : (req.user?.identifier || req.query.email || null);
+    const isPrivileged = req.user?.role === 'doctor' || (req.user?.role === 'admin' && String(req.user?.identifier || '').toLowerCase() === ADMIN_EMAIL);
+    if (!req.user?.identifier && !isPrivileged) {
+      return res.json({ success: true, payments: [] });
+    }
+    const filterEmail = isPrivileged ? null : req.user.identifier;
     const payments = await db.getPayments(filterEmail);
     res.json({ success: true, payments });
   });
@@ -940,10 +966,23 @@ async function createApp({ dbFile } = {}) {
     });
   });
 
-  // Appointments
+  // Appointments (per-user privacy isolation; full list for doctor/owner admin)
   app.get('/api/appointments', async (req, res) => {
-    const appointments = await db.getAppointments();
-    res.json({ success: true, appointments });
+    const all = await db.getAppointments();
+    const isPrivileged = req.user?.role === 'doctor' || (req.user?.role === 'admin' && String(req.user?.identifier || '').toLowerCase() === ADMIN_EMAIL);
+    if (isPrivileged) {
+      return res.json({ success: true, appointments: all });
+    }
+    if (!req.user?.identifier) {
+      return res.json({ success: true, appointments: [] });
+    }
+    const callerId = String(req.user.identifier).trim().toLowerCase();
+    const scoped = all.filter(
+      (a) =>
+        String(a.ownerEmail || '').trim().toLowerCase() === callerId ||
+        String(a.contact || '').trim().toLowerCase() === callerId
+    );
+    return res.json({ success: true, appointments: scoped });
   });
 
   app.post('/api/appointments', async (req, res) => {
