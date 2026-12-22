@@ -398,9 +398,12 @@ h1, h2, h3, .medco-title, .medco-logo-box {
 }
 
 .medco-hero-greeting {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  width: fit-content;
+  max-width: 100%;
   font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
   font-size: 16px;
   font-weight: 600;
@@ -409,7 +412,7 @@ h1, h2, h3, .medco-title, .medco-logo-box {
   border: 1px solid rgba(5, 150, 105, 0.25);
   border-radius: 10px;
   padding: 6px 14px;
-  margin: 0 0 14px 0;
+  margin: 0 0 12px 0;
   letter-spacing: -0.01em;
 }
 
