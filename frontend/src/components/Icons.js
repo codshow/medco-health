@@ -324,3 +324,21 @@ export function GoogleColorIcon({ size = 16 }) {
     </svg>
   );
 }
+
+export function GlobeIcon({ size = 15 }) {
+  return (
+    <svg {...baseProps} width={size} height={size}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+      <path d="M2 12h20" />
+    </svg>
+  );
+}
+
+export function ChevronDownIcon({ size = 14 }) {
+  return (
+    <svg {...baseProps} width={size} height={size}>
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}

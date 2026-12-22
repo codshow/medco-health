@@ -34,13 +34,19 @@ beforeEach(() => {
   });
 });
 
-test('renders MedCo home hero, navigation views, and toggles dark theme', () => {
+test('renders MedCo home hero, navigation views, language switcher, and toggles dark theme', () => {
   render(<App />);
   expect(screen.getByRole('link', { name: /MedCo/i })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /Vitals & Watch/i })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Personal Nurse AI' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /My Records & Rx/i })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /Doctor Portal/i })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Doctor Portal/i })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Doctor Login/i })).toBeInTheDocument();
+
+  const langSelect = screen.getByLabelText(/Select Language/i);
+  fireEvent.change(langSelect, { target: { value: 'hi' } });
+  expect(langSelect.value).toBe('hi');
+  fireEvent.change(langSelect, { target: { value: 'en' } });
 
   const themeBtn = screen.getByRole('button', { name: /Dark/i });
   fireEvent.click(themeBtn);
@@ -66,7 +72,7 @@ test('navigates to 3D Live Vitals Dashboard, starts disconnected by default, upd
 
 test('gates Doctor Portal behind credentials and authenticates demo practitioner', async () => {
   render(<App />);
-  fireEvent.click(screen.getByRole('button', { name: /Doctor Portal/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Doctor Login/i }));
   expect(screen.getByText(/Doctor Portal Sign-In/i)).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: /Fill Demo Credentials/i }));
@@ -216,6 +222,12 @@ test('connects split two-column patient authentication with role chooser, JWT se
   const userMentions = await screen.findAllByText(/Rahul Sharma/i);
   expect(userMentions.length).toBeGreaterThanOrEqual(2);
   expect(JSON.parse(localStorage.getItem('medco_user_session')).token).toBe('patient-jwt-token');
+  expect(screen.queryByRole('button', { name: /^Doctor Portal$/i })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Doctor Login/i })).toBeInTheDocument();
+
+  // Clicking user name opens dropdown with Doctor Login option
+  fireEvent.click(screen.getByRole('button', { name: /Rahul Sharma/i }));
+  expect(screen.getByRole('menuitem', { name: /Doctor Login/i })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
   expect(await screen.findByRole('button', { name: 'Log in' })).toBeInTheDocument();

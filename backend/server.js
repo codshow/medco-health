@@ -1300,6 +1300,56 @@ async function createApp({ dbFile } = {}) {
     }
   });
 
+  // Batch UI Translation Endpoint (Groq LLM JSON translator + Google fallback)
+  app.post('/api/translate', async (req, res) => {
+    const { language, texts } = req.body || {};
+    if (!language || !Array.isArray(texts) || texts.length === 0) {
+      return res.status(400).json({ success: false, error: 'language and texts array required.' });
+    }
+    const batch = texts.slice(0, 40).map((t) => String(t || ''));
+
+    if (groq) {
+      try {
+        const completion = await groq.chat.completions.create({
+          model: 'openai/gpt-oss-20b',
+          temperature: 0.1,
+          messages: [
+            {
+              role: 'system',
+              content: `Translate each UI string from English into language code "${language}". Return a JSON object {"translations": [...] } with the exact same number of strings in the exact same order. Keep clinical symbols (BLE, SpO2, BP, HR, Rx, ECG, SOS, MedCo, mmHg, bpm) intact.`
+            },
+            { role: 'user', content: JSON.stringify({ texts: batch }) }
+          ],
+          response_format: { type: 'json_object' }
+        });
+        const parsed = JSON.parse(completion.choices[0].message.content || '{}');
+        if (Array.isArray(parsed.translations) && parsed.translations.length === batch.length) {
+          return res.json({ success: true, translations: parsed.translations });
+        }
+      } catch (err) {
+        // Fall through to Google Translate single/batch fallback
+      }
+    }
+
+    try {
+      const joined = batch.join('\n||||\n');
+      const gUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(language)}&dt=t&q=${encodeURIComponent(joined)}`;
+      const gRes = await fetch(gUrl);
+      if (gRes.ok) {
+        const gData = await gRes.json();
+        const combined = (Array.isArray(gData?.[0]) ? gData[0].map((seg) => seg[0]).join('') : '');
+        const split = combined.split(/\s*\|\|\|\|\s*/);
+        if (split.length === batch.length) {
+          return res.json({ success: true, translations: split });
+        }
+      }
+    } catch (err) {
+      // Return originals gracefully
+    }
+
+    return res.json({ success: true, translations: batch });
+  });
+
   return { app, db, sseClients };
 }
 

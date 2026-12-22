@@ -14,8 +14,10 @@ import {
   AlertIcon,
   BellIcon,
   CalendarIcon,
+  ChevronDownIcon,
   CreditCardIcon,
   FileRxIcon,
+  GlobeIcon,
   HeartPulseIcon,
   LockIcon,
   MenuIcon,
@@ -61,6 +63,7 @@ import {
   socialLoginStandalone,
   verifyOtpStandalone
 } from './utils/authFallback';
+import { MEDCO_LANGUAGES, useDomAutoTranslate } from './utils/autoTranslate';
 
 const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:5001';
 const GOOGLE_CLIENT_ID = process.env.REACT_APP_GOOGLE_CLIENT_ID || '1002923845129-o38ndtr4ftabi2m5j1s6tajubho2vh3b.apps.googleusercontent.com';
@@ -93,8 +96,11 @@ const DEFAULT_AI_GREETING = {
 
 function App() {
   const [theme, setTheme] = usePersistedState('medco_theme', 'light');
+  const [lang, setLang] = usePersistedState('medco_lang', 'en');
   const [currentView, setCurrentView] = useState(() => getViewFromLocation());
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileMenuRef = useRef(null);
   const [consentAccepted, setConsentAccepted] = usePersistedState('medco_privacy_consent', false);
   const [userSession, setUserSession] = usePersistedState('medco_user_session', null);
   const [backendOnline, setBackendOnline] = useState(false);
@@ -1962,6 +1968,26 @@ function App() {
     };
   });
 
+  useDomAutoTranslate(lang, currentView, API_BASE);
+
+  useEffect(() => {
+    if (!profileMenuOpen) return undefined;
+    const handleOutside = (e) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setProfileMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [profileMenuOpen]);
+
   // Owner Admin Actions (Locked to kumarishav1456@gmail.com only)
   const effectiveAdminToken = adminAuth?.token || (sessionIdentifier?.toLowerCase() === OWNER_ADMIN_EMAIL ? sessionToken : null);
 
@@ -2136,9 +2162,11 @@ function App() {
             <button className={`medco-nav-pill ${currentView === 'prescriptions' ? 'active' : ''}`} onClick={() => navigateTo('prescriptions')}>
               <FileRxIcon size={14} /> My Records &amp; Rx
             </button>
-            <button className={`medco-nav-pill ${currentView === 'doctor-portal' ? 'active' : ''}`} onClick={() => navigateTo('doctor-portal')}>
-              <ShieldIcon size={14} /> Doctor Portal
-            </button>
+            {doctorAuth && (
+              <button className={`medco-nav-pill ${currentView === 'doctor-portal' ? 'active' : ''}`} onClick={() => navigateTo('doctor-portal')}>
+                <ShieldIcon size={14} /> Doctor Portal
+              </button>
+            )}
             {isOwnerAdmin && (
               <button className={`medco-nav-pill ${currentView === 'admin' ? 'active' : ''}`} onClick={() => navigateTo('admin')}>
                 <LockIcon size={14} /> Admin
@@ -2151,7 +2179,7 @@ function App() {
               type="button"
               className="medco-theme-btn"
               title="Notifications & Clinical Alerts"
-              onClick={() => navigateTo(heroAlert.isAbnormal ? 'vitals' : 'doctor-portal')}
+              onClick={() => navigateTo(heroAlert.isAbnormal ? 'vitals' : (doctorAuth ? 'doctor-portal' : 'prescriptions'))}
             >
               <BellIcon size={15} />
               {pendingAlertsCount > 0 && (
@@ -2160,6 +2188,23 @@ function App() {
                 </span>
               )}
             </button>
+
+            <label className="medco-lang-pill" title="View Website in Other Languages">
+              <GlobeIcon size={14} />
+              <select
+                aria-label="Select Language"
+                data-no-translate="true"
+                className="medco-lang-select"
+                value={lang}
+                onChange={(e) => setLang(e.target.value)}
+              >
+                {MEDCO_LANGUAGES.map((item) => (
+                  <option key={item.code} value={item.code}>
+                    {item.native}
+                  </option>
+                ))}
+              </select>
+            </label>
 
             <span
               title={backendOnline ? 'Backend API & SSE connected on port 5001' : 'Standalone browser mode'}
@@ -2180,29 +2225,109 @@ function App() {
 
             {userSession ? (
               <>
-                <span
-                  title={sessionIdentifier || sessionDisplayName}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    color: 'var(--text-heading)',
-                    background: 'var(--bg-subtle)',
-                    border: '1px solid var(--border-color)',
-                    borderRadius: '9999px',
-                    padding: '5px 10px'
-                  }}
-                >
-                  <UserIcon size={14} /> {sessionDisplayName}
-                </span>
+                <div className="medco-user-menu-wrap" ref={profileMenuRef}>
+                  <button
+                    type="button"
+                    className="medco-user-pill-btn"
+                    aria-haspopup="menu"
+                    aria-expanded={profileMenuOpen}
+                    title={sessionIdentifier || sessionDisplayName}
+                    onClick={() => setProfileMenuOpen((o) => !o)}
+                  >
+                    <UserIcon size={14} />
+                    <span>{sessionDisplayName}</span>
+                    <ChevronDownIcon size={13} />
+                  </button>
+
+                  {profileMenuOpen && (
+                    <div className="medco-user-menu" role="menu">
+                      <div className="medco-user-menu-head">
+                        <div style={{ fontWeight: 800, fontSize: '13px', color: 'var(--text-heading)' }}>{sessionDisplayName}</div>
+                        <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', wordBreak: 'break-all' }}>{sessionIdentifier}</div>
+                      </div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="medco-user-menu-item"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          navigateTo('doctor-portal');
+                        }}
+                      >
+                        <StethoscopeIcon size={14} /> {doctorAuth ? 'Doctor Portal' : 'Doctor Login'}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="medco-user-menu-item"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          navigateTo('payments');
+                        }}
+                      >
+                        <CreditCardIcon size={14} /> Billing &amp; Pay
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="medco-user-menu-item"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          navigateTo('prescriptions');
+                        }}
+                      >
+                        <FileRxIcon size={14} /> My Records &amp; Rx
+                      </button>
+                      {isOwnerAdmin && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="medco-user-menu-item"
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            navigateTo('admin');
+                          }}
+                        >
+                          <LockIcon size={14} /> Owner Admin Console
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="medco-user-menu-item danger"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          handleLogout();
+                        }}
+                      >
+                        Log out
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 <button className="medco-btn-login" onClick={handleLogout}>Log out</button>
+                <button
+                  type="button"
+                  className="medco-btn-login"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                  onClick={() => navigateTo('doctor-portal')}
+                >
+                  <ShieldIcon size={13} /> {doctorAuth ? 'Doctor Portal' : 'Doctor Login'}
+                </button>
               </>
             ) : (
               <>
                 <button className="medco-btn-login" onClick={() => openAuthModal('email')}>Log in</button>
                 <button className="medco-btn-signup" onClick={() => openAuthModal('register')}>Sign up</button>
+                <button
+                  type="button"
+                  className="medco-btn-login"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                  onClick={() => navigateTo('doctor-portal')}
+                >
+                  <ShieldIcon size={13} /> Doctor Login
+                </button>
               </>
             )}
           </div>
