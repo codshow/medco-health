@@ -88,7 +88,7 @@ export default function AyushmanBharatView({
         <img
           src="/images/ayushman-banner.jpg"
           alt="Ayushman Bharat Pradhan Mantri Jan Arogya Yojana Banner"
-          style={{ width: '100%', height: 'auto', maxHeight: '340px', objectFit: 'cover', objectPosition: 'center', display: 'block' }}
+          style={{ width: '100%', height: 'auto', display: 'block' }}
         />
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px', padding: '16px 20px', borderTop: '1px solid var(--border-color)' }}>

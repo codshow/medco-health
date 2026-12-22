@@ -2435,7 +2435,7 @@ function App() {
                 <img
                   src="/images/ayushman-banner.jpg"
                   alt="Ayushman Bharat Pradhan Mantri Jan Arogya Yojana (PM-JAY) Banner"
-                  style={{ width: '100%', height: 'auto', maxHeight: '300px', objectFit: 'cover', objectPosition: 'center', display: 'block' }}
+                  style={{ width: '100%', height: 'auto', display: 'block' }}
                 />
               </button>
 
