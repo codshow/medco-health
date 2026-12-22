@@ -220,13 +220,40 @@ test('connects split two-column patient authentication with role chooser, JWT se
   expect(await screen.findByRole('button', { name: 'Log in' })).toBeInTheDocument();
 });
 
-test('opens Payment Portal and locks Admin Portal exclusively to kumarishav1456@gmail.com', () => {
+test('opens Payment Portal and hides Admin tab from non-admin users until owner email logs in', async () => {
+  global.fetch = jest.fn((url) => {
+    const u = String(url);
+    if (u.includes('/api/auth/login')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          role: 'admin',
+          user: { id: 'admin-owner', name: 'Rishav Kumar (Owner Admin)', identifier: 'kumarishav1456@gmail.com', role: 'admin' },
+          token: 'owner-admin-jwt'
+        })
+      });
+    }
+    return Promise.reject(new Error('offline'));
+  });
+
   render(<App />);
+  // Public/guest users must NOT see the Admin tab
+  expect(screen.queryByRole('button', { name: /^Admin$/i })).not.toBeInTheDocument();
+
   fireEvent.click(screen.getByRole('button', { name: /Billing & Pay/i }));
   expect(screen.getByText(/MedCo Payment Portal & Billing/i)).toBeInTheDocument();
   expect(screen.getByText(/Verified Invoices & Receipts/i)).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole('button', { name: /^Admin$/i }));
-  expect(screen.getByText(/Admin Portal Sign-In/i)).toBeInTheDocument();
-  expect(screen.getByDisplayValue('kumarishav1456@gmail.com')).toHaveAttribute('readonly');
+  // Signing in with owner email automatically reveals & opens Admin Console
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Patient/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Sign in using Password/i }));
+  fireEvent.change(screen.getByLabelText(/Email Address or Phone/i), { target: { value: 'kumarishav1456@gmail.com' } });
+  fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'MedCoAdmin@2026' } });
+  fireEvent.click(screen.getByRole('button', { name: /Sign In →/i }));
+
+  expect(await screen.findByRole('button', { name: /^Admin$/i })).toBeInTheDocument();
+  expect(await screen.findByText(/MedCo Owner Admin Console/i)).toBeInTheDocument();
 });

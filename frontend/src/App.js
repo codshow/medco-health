@@ -354,6 +354,11 @@ function App() {
             if (authObj.role === 'doctor') {
               setDoctorAuth({ name: authObj.name, email: authObj.identifier, regId: data.user?.regId || 'NMC-IND-48291', token: data.token });
             }
+            if (email === OWNER_ADMIN_EMAIL || authObj.role === 'admin') {
+              setAdminAuth({ id: authObj.id, name: authObj.name, email, role: 'admin', token: data.token });
+              setCurrentView('admin');
+              pushViewHistory('admin');
+            }
             addToast(`Signed in with Google as ${authObj.name}.`, 'success');
             return;
           }
@@ -363,6 +368,11 @@ function App() {
         if (active) {
           const localSocial = socialLoginStandalone({ provider: 'Google', identifier: email, name, role: roleHint });
           setUserSession({ ...localSocial.user, provider: 'Google', token: null });
+          if (email === OWNER_ADMIN_EMAIL || localSocial.user.role === 'admin') {
+            setAdminAuth({ id: localSocial.user.id, name: localSocial.user.name, email, role: 'admin', token: null });
+            setCurrentView('admin');
+            pushViewHistory('admin');
+          }
           addToast(`Signed in with Google as ${localSocial.user.name}.`, 'success');
         }
       })
@@ -373,7 +383,7 @@ function App() {
     return () => {
       active = false;
     };
-  }, [addToast, setDoctorAuth, setUserSession]);
+  }, [addToast, setAdminAuth, setDoctorAuth, setUserSession]);
 
   // Greeting, Backend Health & Initial Sync
   useEffect(() => {
@@ -1538,23 +1548,36 @@ function App() {
   };
 
   const applyAuthenticatedUser = (userObj, token, welcomeMsg) => {
+    const cleanEmail = String(userObj?.identifier || '').trim().toLowerCase();
+    const isOwner = cleanEmail === OWNER_ADMIN_EMAIL;
+    const resolvedRole = isOwner ? 'admin' : (userObj?.role === 'admin' ? 'patient' : (userObj?.role || selectedRole || 'patient'));
+
     const authenticatedUser = {
-      id: userObj?.id || userObj?.identifier,
-      name: userObj?.name || userObj?.identifier,
-      identifier: userObj?.identifier,
-      role: userObj?.role || selectedRole || 'patient',
+      id: userObj?.id || cleanEmail,
+      name: userObj?.name || cleanEmail,
+      identifier: cleanEmail,
+      role: resolvedRole,
       provider: userObj?.provider || null,
       token: token || null
     };
     setUserSession(authenticatedUser);
-    if (authenticatedUser.role === 'doctor') {
+    if (resolvedRole === 'doctor') {
       setDoctorAuth({
         name: authenticatedUser.name,
-        email: authenticatedUser.identifier,
+        email: cleanEmail,
         regId: userObj?.regId || 'NMC-IND-48291',
         token: token || null
       });
       navigateTo('doctor-portal');
+    } else if (isOwner) {
+      setAdminAuth({
+        id: authenticatedUser.id,
+        name: authenticatedUser.name,
+        email: cleanEmail,
+        role: 'admin',
+        token: token || null
+      });
+      navigateTo('admin');
     }
     addToast(welcomeMsg || `Signed in as ${authenticatedUser.name}.`, 'success');
     setAuthModalOpen(false);
@@ -1897,6 +1920,48 @@ function App() {
     setAuthMethod('password');
   };
 
+  const isOwnerAdmin = Boolean(
+    (adminAuth?.email && adminAuth.email.toLowerCase() === OWNER_ADMIN_EMAIL) ||
+    (sessionIdentifier && sessionIdentifier.toLowerCase() === OWNER_ADMIN_EMAIL)
+  );
+
+  // Guard /admin route & clear stale non-owner admin state (matches Krishi-Sarthi behavior)
+  useEffect(() => {
+    if (adminAuth?.email && adminAuth.email.toLowerCase() !== OWNER_ADMIN_EMAIL) {
+      setAdminAuth(null);
+    }
+    if (currentView === 'admin' && !isOwnerAdmin) {
+      setCurrentView('home');
+      pushViewHistory('home');
+    }
+  }, [currentView, isOwnerAdmin, adminAuth?.email, setAdminAuth]);
+
+  // Hidden #admin-portal hash or Ctrl/Cmd+Shift+A shortcut for Owner Admin sign-in
+  useEffect(() => {
+    const checkHash = () => {
+      const h = (window.location.hash || '').toLowerCase();
+      if (h === '#admin-portal' || h === '#admin-login') {
+        if (isOwnerAdmin) navigateTo('admin');
+        else openAuthModal('email', 'admin');
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    };
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key || '').toLowerCase() === 'a') {
+        e.preventDefault();
+        if (isOwnerAdmin) navigateTo('admin');
+        else openAuthModal('email', 'admin');
+      }
+    };
+    checkHash();
+    window.addEventListener('hashchange', checkHash);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('hashchange', checkHash);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  });
+
   // Owner Admin Actions (Locked to kumarishav1456@gmail.com only)
   const effectiveAdminToken = adminAuth?.token || (sessionIdentifier?.toLowerCase() === OWNER_ADMIN_EMAIL ? sessionToken : null);
 
@@ -2074,9 +2139,11 @@ function App() {
             <button className={`medco-nav-pill ${currentView === 'doctor-portal' ? 'active' : ''}`} onClick={() => navigateTo('doctor-portal')}>
               <ShieldIcon size={14} /> Doctor Portal
             </button>
-            <button className={`medco-nav-pill ${currentView === 'admin' ? 'active' : ''}`} onClick={() => navigateTo('admin')}>
-              <LockIcon size={14} /> Admin
-            </button>
+            {isOwnerAdmin && (
+              <button className={`medco-nav-pill ${currentView === 'admin' ? 'active' : ''}`} onClick={() => navigateTo('admin')}>
+                <LockIcon size={14} /> Admin
+              </button>
+            )}
           </nav>
 
           <div className="medco-btn-group">
@@ -2372,7 +2439,7 @@ function App() {
         />
       )}
 
-      {currentView === 'admin' && (
+      {currentView === 'admin' && isOwnerAdmin && (
         <AdminPortalView
           adminAuth={adminAuth}
           userSession={userSession}
