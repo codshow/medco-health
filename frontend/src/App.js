@@ -57,7 +57,7 @@ import {
 } from './utils/authFallback';
 
 const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:5001';
-const GOOGLE_CLIENT_ID = process.env.REACT_APP_GOOGLE_CLIENT_ID || '';
+const GOOGLE_CLIENT_ID = process.env.REACT_APP_GOOGLE_CLIENT_ID || '11289981539-94kauq8kvlh4u4leipgr7cruk6oqgi2u.apps.googleusercontent.com';
 
 function usePersistedState(key, defaultValue) {
   const [state, setState] = useState(() => {
@@ -289,6 +289,81 @@ function App() {
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
+
+  // Handle Google OAuth 2.0 Implicit Redirect Callback (#access_token=... in URL hash)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.location.hash) return undefined;
+    const rawHash = window.location.hash.slice(1);
+    if (!rawHash.includes('access_token=') && !rawHash.includes('error=')) return undefined;
+
+    const params = new URLSearchParams(rawHash);
+    const accessToken = params.get('access_token');
+    const oauthError = params.get('error');
+    const stateParam = params.get('state') || '';
+
+    window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+
+    if (oauthError) {
+      addToast(`Google Sign-In cancelled (${oauthError}).`, 'warning');
+      return undefined;
+    }
+
+    if (!accessToken) return undefined;
+
+    let active = true;
+    const roleHint = stateParam.split(':')[0] || (() => {
+      try { return sessionStorage.getItem('medco_google_pending_role') || 'patient'; } catch (e) { return 'patient'; }
+    })();
+
+    fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` }
+    })
+      .then((r) => r.json())
+      .then(async (profileInfo) => {
+        if (!active || !profileInfo?.email) return;
+        const email = profileInfo.email.toLowerCase();
+        const name = profileInfo.name || email.split('@')[0];
+        try {
+          const res = await fetch(`${API_BASE}/api/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ provider: 'Google', identifier: email, name, role: roleHint })
+          });
+          const data = await res.json();
+          if (res.ok && data?.success && active) {
+            const authObj = {
+              id: data.user?.id || email,
+              name: data.user?.name || name,
+              identifier: data.user?.identifier || email,
+              role: data.role || roleHint,
+              provider: 'Google',
+              token: data.token || null
+            };
+            setUserSession(authObj);
+            if (authObj.role === 'doctor') {
+              setDoctorAuth({ name: authObj.name, email: authObj.identifier, regId: data.user?.regId || 'NMC-IND-48291', token: data.token });
+            }
+            addToast(`Signed in with Google as ${authObj.name}.`, 'success');
+            return;
+          }
+        } catch (err) {
+          // Static Vercel / offline fallback
+        }
+        if (active) {
+          const localSocial = socialLoginStandalone({ provider: 'Google', identifier: email, name, role: roleHint });
+          setUserSession({ ...localSocial.user, provider: 'Google', token: null });
+          addToast(`Signed in with Google as ${localSocial.user.name}.`, 'success');
+        }
+      })
+      .catch(() => {
+        if (active) addToast('Could not complete Google Sign-In profile lookup.', 'error');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [addToast, setDoctorAuth, setUserSession]);
 
   // Greeting, Backend Health & Initial Sync
   useEffect(() => {
@@ -1609,7 +1684,8 @@ function App() {
           body: JSON.stringify({
             provider: 'Google',
             identifier: email,
-            name
+            name,
+            role: selectedRole
           })
         });
         const data = await res.json();
@@ -1624,6 +1700,25 @@ function App() {
       } finally {
         setAuthLoading(false);
       }
+    };
+
+    const redirectToGoogleOAuthPage = () => {
+      try {
+        sessionStorage.setItem('medco_google_pending_role', selectedRole);
+      } catch (e) {
+        // Ignore storage errors
+      }
+      const nonce = Math.random().toString(36).slice(2);
+      const redirectUri = window.location.origin;
+      const authUrl =
+        `https://accounts.google.com/o/oauth2/v2/auth` +
+        `?client_id=${encodeURIComponent(GOOGLE_CLIENT_ID)}` +
+        `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+        `&response_type=token` +
+        `&scope=${encodeURIComponent('openid email profile')}` +
+        `&prompt=select_account` +
+        `&state=${encodeURIComponent(`${selectedRole}:${nonce}`)}`;
+      window.location.assign(authUrl);
     };
 
     if (GOOGLE_CLIENT_ID && typeof window !== 'undefined' && window.google?.accounts?.oauth2) {
@@ -1647,18 +1742,20 @@ function App() {
               setLoginError(`Could not retrieve Google profile: ${e?.message || 'network error'}`);
             }
           },
-          error_callback: (err) => setLoginError(`Google Sign-In blocked (${err?.type || 'popup'}). Try Email OTP instead.`)
+          error_callback: () => {
+            // Popup blocked or Brave Shields restricted GSI script -> redirect cleanly to Google's sign-in page
+            redirectToGoogleOAuthPage();
+          }
         });
         client.requestAccessToken({ prompt: 'select_account' });
         return;
       } catch (err) {
-        // Fall through to standard Google sign-in
+        redirectToGoogleOAuthPage();
+        return;
       }
     }
 
-    const emailHint = authEmail.trim().includes('@') ? authEmail.trim().toLowerCase() : 'google.user@medco.in';
-    const nameHint = authName.trim() || (emailHint === 'google.user@medco.in' ? 'Google User' : emailHint.split('@')[0]);
-    await completeGoogleSignIn(nameHint, emailHint);
+    redirectToGoogleOAuthPage();
   };
 
   const handleFillDemoAuth = () => {
