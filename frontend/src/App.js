@@ -57,7 +57,7 @@ import {
 } from './utils/authFallback';
 
 const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:5001';
-const GOOGLE_CLIENT_ID = process.env.REACT_APP_GOOGLE_CLIENT_ID || '11289981539-94kauq8kvlh4u4leipgr7cruk6oqgi2u.apps.googleusercontent.com';
+const GOOGLE_CLIENT_ID = process.env.REACT_APP_GOOGLE_CLIENT_ID || '1002923845129-o38ndtr4ftabi2m5j1s6tajubho2vh3b.apps.googleusercontent.com';
 
 function usePersistedState(key, defaultValue) {
   const [state, setState] = useState(() => {
