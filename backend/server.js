@@ -310,16 +310,35 @@ async function createApp({ dbFile } = {}) {
     });
   });
 
-  app.post('/api/auth/otp/request', authLimiter, (req, res) => {
-    const { identifier } = req.body || {};
-    if (!/^[6-9]\d{9}$/.test(String(identifier || '').trim())) {
-      return res.status(400).json({ success: false, error: 'Valid 10-digit mobile number required.' });
+  app.post('/api/auth/check-email', authLimiter, async (req, res) => {
+    const target = String(req.body?.email || req.body?.identifier || '').trim().toLowerCase();
+    if (!target) {
+      return res.status(400).json({ success: false, error: 'Email or phone is required.' });
     }
-    const otp = String(Math.floor(100000 + Math.random() * 900000));
-    otpStore.set(String(identifier).trim(), { otp, expiresAt: Date.now() + 5 * 60 * 1000 });
+    const existing = await db.findUserByIdentifier(target);
     return res.json({
       success: true,
-      message: 'OTP generated for verification.',
+      exists: Boolean(existing),
+      has_password: Boolean(existing?.passwordHash),
+      name: existing?.name || '',
+      role: existing?.role || 'patient'
+    });
+  });
+
+  app.post('/api/auth/otp/request', authLimiter, async (req, res) => {
+    const clean = String(req.body?.identifier || req.body?.email || '').trim().toLowerCase();
+    const isPhone = /^[6-9]\d{9}$/.test(clean);
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+    if (!isPhone && !isEmail) {
+      return res.status(400).json({ success: false, error: 'Valid email address or 10-digit mobile number required.' });
+    }
+    const existing = await db.findUserByIdentifier(clean);
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    otpStore.set(clean, { otp, expiresAt: Date.now() + 5 * 60 * 1000 });
+    return res.json({
+      success: true,
+      is_new_user: !existing,
+      message: `OTP generated for ${clean}.`,
       // Exposed strictly for academic/sandbox demo testing
       demoOtp: otp
     });

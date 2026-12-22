@@ -99,6 +99,20 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.equal(meRes.status, 200);
     assert.equal(meRes.json.user.identifier, 'testpatient@medco.in');
 
+    const checkRes = await requestApp(app, 'POST', '/api/auth/check-email', {
+      body: { email: 'testpatient@medco.in' }
+    });
+    assert.equal(checkRes.status, 200);
+    assert.equal(checkRes.json.exists, true);
+    assert.equal(checkRes.json.has_password, true);
+
+    const emailOtpRes = await requestApp(app, 'POST', '/api/auth/otp/request', {
+      body: { email: 'newuser@medco.in' }
+    });
+    assert.equal(emailOtpRes.status, 200);
+    assert.equal(emailOtpRes.json.is_new_user, true);
+    assert.ok(emailOtpRes.json.demoOtp);
+
     const socialRes = await requestApp(app, 'POST', '/api/auth/login', {
       body: { provider: 'Google', name: 'Google User' }
     });

@@ -173,9 +173,16 @@ test('keeps steps locked at rest in simulation and computes wearable clinical in
   expect(sevenDay.avgSys).toBeGreaterThan(100);
 });
 
-test('connects patient authentication with JWT session, social login, and logout', async () => {
+test('connects split two-column patient authentication with role chooser, JWT session, Google fallback, and logout', async () => {
   global.fetch = jest.fn((url) => {
     const u = String(url);
+    if (u.includes('/api/auth/check-email')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, exists: true, has_password: true, name: 'Rahul Sharma', role: 'patient' })
+      });
+    }
     if (u.includes('/api/auth/login')) {
       return Promise.resolve({
         ok: true,
@@ -196,8 +203,15 @@ test('connects patient authentication with JWT session, social login, and logout
 
   render(<App />);
   fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
+  expect(screen.getByText(/Step 1 • Select Account Type/i)).toBeInTheDocument();
+
+  // Select Patient role card
+  fireEvent.click(screen.getByRole('button', { name: /^Patient/i }));
+  expect(screen.getByText(/Patient Account/i)).toBeInTheDocument();
+
+  // Fill Demo Patient Credentials & Sign In
   fireEvent.click(screen.getByRole('button', { name: /Fill Demo Patient Credentials/i }));
-  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  fireEvent.click(screen.getByRole('button', { name: /Sign In →/i }));
 
   expect(await screen.findByText('Rahul Sharma')).toBeInTheDocument();
   expect(JSON.parse(localStorage.getItem('medco_user_session')).token).toBe('patient-jwt-token');

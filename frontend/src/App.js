@@ -6,6 +6,7 @@ import RecordsRxView from './components/RecordsRxView';
 import DoctorPortalView from './components/DoctorPortalView';
 import TelehealthVideoModal from './components/TelehealthVideoModal';
 import AccessibleModal from './components/AccessibleModal';
+import AuthModal from './components/AuthModal';
 import {
   ActivityIcon,
   AlertIcon,
@@ -46,8 +47,17 @@ import {
   normalizeDepartment
 } from './utils/symptomTriage';
 import { getViewFromLocation, pushViewHistory } from './utils/router';
+import {
+  checkIdentifierStandalone,
+  loginPasswordStandalone,
+  registerStandalone,
+  requestOtpStandalone,
+  socialLoginStandalone,
+  verifyOtpStandalone
+} from './utils/authFallback';
 
 const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:5001';
+const GOOGLE_CLIENT_ID = process.env.REACT_APP_GOOGLE_CLIENT_ID || '';
 
 function usePersistedState(key, defaultValue) {
   const [state, setState] = useState(() => {
@@ -106,12 +116,22 @@ function App() {
     }, 4200);
   }, []);
 
-  // Auth Modal State
-  const [modalType, setModalType] = useState(null);
-  const [loginMethod, setLoginMethod] = useState('password');
-  const [loginForm, setLoginForm] = useState({ name: '', identifier: '', password: '', otp: '' });
-  const [loginError, setLoginError] = useState('');
+  // Auth Modal State (Krishi-Sarthi Split Two-Column Onboarding Flow)
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [selectedRole, setSelectedRole] = useState('patient');
+  const [authRolePicked, setAuthRolePicked] = useState(false);
+  const [authMethod, setAuthMethod] = useState('email'); // 'email' | 'otp' | 'password' | 'register'
+  const [authName, setAuthName] = useState('');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPhone, setAuthPhone] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [showPwd, setShowPwd] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
+  const [otpIsNewUser, setOtpIsNewUser] = useState(false);
+  const [isFirstTimeNotice, setIsFirstTimeNotice] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [devOtpHint, setDevOtpHint] = useState('');
+  const [loginError, setLoginError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
   const sessionIdentifier = typeof userSession === 'string' ? userSession : userSession?.identifier || null;
@@ -1299,154 +1319,360 @@ function App() {
     setAddPatientModal(true);
   };
 
-  const handleLoginSubmit = async (e) => {
-    e.preventDefault();
-    const phoneRegex = /^[6-9]\d{9}$/;
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    const cleanId = loginForm.identifier.trim();
-
-    if (loginMethod === 'otp') {
-      if (!phoneRegex.test(cleanId)) {
-        setLoginError('Enter a valid 10-digit Indian mobile number.');
-        return;
-      }
-      if (!otpSent) {
-        setAuthLoading(true);
-        setLoginError('');
-        try {
-          const otpRes = await fetch(`${API_BASE}/api/auth/otp/request`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ identifier: cleanId })
-          });
-          const otpData = await otpRes.json();
-          if (!otpRes.ok || !otpData?.success) {
-            setLoginError(otpData?.error || 'Could not dispatch OTP.');
-            return;
-          }
-          setOtpSent(true);
-          addToast(
-            otpData?.demoOtp
-              ? `OTP dispatched (Demo OTP: ${otpData.demoOtp})`
-              : `OTP dispatched to ${cleanId}.`,
-            'success'
-          );
-        } catch (err) {
-          setOtpSent(true);
-          addToast('Offline Demo OTP: 123456', 'warning');
-        } finally {
-          setAuthLoading(false);
-        }
-        return;
-      }
-      if (!/^\d{6}$/.test(loginForm.otp.trim())) {
-        setLoginError('Enter the 6-digit verification OTP.');
-        return;
-      }
+  const openAuthModal = (initialMethod = 'email', rolePreset = null) => {
+    setLoginError('');
+    setIsFirstTimeNotice(false);
+    setOtpSent(false);
+    setOtpCode('');
+    setDevOtpHint('');
+    setAuthPassword('');
+    setAuthMethod(initialMethod);
+    if (rolePreset) {
+      setSelectedRole(rolePreset);
+      setAuthRolePicked(true);
     } else {
-      if (!emailRegex.test(cleanId) && !phoneRegex.test(cleanId)) {
-        setLoginError('Enter a valid email address or 10-digit phone number.');
-        return;
-      }
-      if (String(loginForm.password || '').length < 6) {
-        setLoginError('Password must be at least 6 characters.');
-        return;
-      }
+      setSelectedRole('patient');
+      setAuthRolePicked(false);
+    }
+    setAuthModalOpen(true);
+  };
+
+  const applyAuthenticatedUser = (userObj, token, welcomeMsg) => {
+    const authenticatedUser = {
+      id: userObj?.id || userObj?.identifier,
+      name: userObj?.name || userObj?.identifier,
+      identifier: userObj?.identifier,
+      role: userObj?.role || selectedRole || 'patient',
+      provider: userObj?.provider || null,
+      token: token || null
+    };
+    setUserSession(authenticatedUser);
+    if (authenticatedUser.role === 'doctor') {
+      setDoctorAuth({
+        name: authenticatedUser.name,
+        email: authenticatedUser.identifier,
+        regId: userObj?.regId || 'NMC-IND-48291',
+        token: token || null
+      });
+      navigateTo('doctor-portal');
+    }
+    addToast(welcomeMsg || `Signed in as ${authenticatedUser.name}.`, 'success');
+    setAuthModalOpen(false);
+    setAuthPassword('');
+    setOtpCode('');
+    setOtpSent(false);
+    setDevOtpHint('');
+  };
+
+  const isValidIdentifier = (val) => {
+    const clean = String(val || '').trim();
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) || /^[6-9]\d{9}$/.test(clean);
+  };
+
+  const handleCheckEmailContinue = async (e) => {
+    e?.preventDefault?.();
+    setLoginError('');
+    setIsFirstTimeNotice(false);
+    const clean = authEmail.trim().toLowerCase();
+    if (!isValidIdentifier(clean)) {
+      setLoginError('Enter a valid email address or 10-digit mobile number.');
+      return;
     }
 
-    setLoginError('');
     setAuthLoading(true);
-    const endpoint = modalType === 'signup' && loginMethod === 'password' ? '/api/auth/register' : '/api/auth/login';
     try {
-      const res = await fetch(`${API_BASE}${endpoint}`, {
+      const res = await fetch(`${API_BASE}/api/auth/check-email`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          name: loginForm.name.trim() || cleanId,
-          identifier: cleanId,
-          password: loginForm.password,
-          otp: loginForm.otp.trim(),
-          method: loginMethod
-        })
+        body: JSON.stringify({ email: clean, identifier: clean })
       });
       const data = await res.json();
-      if (!res.ok || !data?.success) {
-        setLoginError(data?.error || 'Authentication failed. Check your credentials.');
+      if (!res.ok) {
+        setLoginError(data?.error || 'Could not check account status.');
         return;
       }
-
-      const authenticatedUser = {
-        id: data.user?.id || cleanId,
-        name: data.user?.name || loginForm.name.trim() || cleanId,
-        identifier: data.user?.identifier || cleanId,
-        role: data.role || data.user?.role || 'patient',
-        token: data.token || null
-      };
-      setUserSession(authenticatedUser);
-      if (authenticatedUser.role === 'doctor') {
-        setDoctorAuth({
-          name: authenticatedUser.name,
-          email: authenticatedUser.identifier,
-          regId: data.user?.regId || 'NMC-IND-48291',
-          token: data.token
-        });
+      if (!data.exists) {
+        setIsFirstTimeNotice(true);
+        setAuthMethod('register');
+        return;
       }
-      addToast(`${modalType === 'signup' ? 'Registered & signed in' : 'Signed in'} as ${authenticatedUser.name}.`, 'success');
-      setModalType(null);
-      setLoginForm({ name: '', identifier: '', password: '', otp: '' });
-      setOtpSent(false);
+      if (data.has_password) {
+        setAuthMethod('password');
+        return;
+      }
+      await handleSendAuthOtp();
     } catch (err) {
-      const isDemoPatient = cleanId.toLowerCase() === 'patient@medco.in' && loginForm.password === 'Patient@2026';
-      const isOfflineOtp = loginMethod === 'otp' && loginForm.otp.trim() === '123456';
-      if (isDemoPatient || isOfflineOtp) {
-        setUserSession({ id: 'offline-demo', name: isDemoPatient ? 'Rahul Sharma' : cleanId, identifier: cleanId, role: 'patient', token: null });
-        addToast(`Signed in (offline mode) as ${cleanId}.`, 'warning');
-        setModalType(null);
-        setLoginForm({ name: '', identifier: '', password: '', otp: '' });
-        setOtpSent(false);
+      const check = checkIdentifierStandalone(clean);
+      if (!check.exists) {
+        setIsFirstTimeNotice(true);
+        setAuthMethod('register');
+      } else if (check.has_password) {
+        setAuthMethod('password');
       } else {
-        setLoginError('Cannot reach authentication server on port 5001. Start backend or use demo patient@medco.in / Patient@2026.');
+        await handleSendAuthOtp();
       }
     } finally {
       setAuthLoading(false);
     }
   };
 
-  const handleSocialLogin = async (provider) => {
-    setAuthLoading(true);
+  const handleSendAuthOtp = async () => {
     setLoginError('');
+    const clean = authEmail.trim().toLowerCase();
+    if (!isValidIdentifier(clean)) {
+      setLoginError('Enter a valid email address or 10-digit mobile number.');
+      return;
+    }
+    setAuthLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/otp/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: clean, email: clean })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setLoginError(data?.error || 'Could not dispatch OTP.');
+        return;
+      }
+      setOtpIsNewUser(Boolean(data.is_new_user));
+      setOtpSent(true);
+      setAuthMethod('otp');
+      setDevOtpHint(data.demoOtp ? `Verification code generated (OTP: ${data.demoOtp})` : `6-digit OTP sent to ${clean}.`);
+    } catch (err) {
+      const localOtp = requestOtpStandalone(clean);
+      setOtpIsNewUser(localOtp.is_new_user);
+      setOtpSent(true);
+      setAuthMethod('otp');
+      setDevOtpHint(`Verification code generated (OTP: ${localOtp.otp})`);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleVerifyAuthOtp = async (e) => {
+    e.preventDefault();
+    setLoginError('');
+    const clean = authEmail.trim().toLowerCase();
+    if (otpIsNewUser && !authName.trim()) {
+      setLoginError('Please enter your full name to create your account.');
+      return;
+    }
+    if (!/^\d{6}$/.test(otpCode.trim())) {
+      setLoginError('Please enter the 6-digit OTP.');
+      return;
+    }
+    setAuthLoading(true);
     try {
       const res = await fetch(`${API_BASE}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          provider,
-          identifier: `${provider.toLowerCase()}.user@medco.in`,
-          name: `${provider} User`
+          name: authName.trim() || clean,
+          identifier: clean,
+          otp: otpCode.trim(),
+          method: 'otp',
+          role: selectedRole
         })
       });
       const data = await res.json();
       if (!res.ok || !data?.success) {
-        setLoginError(data?.error || `${provider} sign-in failed.`);
+        setLoginError(data?.error || 'Invalid or expired OTP.');
         return;
       }
-      setUserSession({
-        id: data.user?.id || `${provider.toLowerCase()}.user@medco.in`,
-        name: data.user?.name || `${provider} User`,
-        identifier: data.user?.identifier || `${provider.toLowerCase()}.user@medco.in`,
-        role: data.role || 'patient',
-        provider,
-        token: data.token || null
-      });
-      addToast(`Authenticated with ${provider}.`, 'success');
-      setModalType(null);
+      applyAuthenticatedUser(
+        { ...data.user, role: data.role || data.user?.role || selectedRole },
+        data.token,
+        `Signed in via OTP as ${data.user?.name || clean}.`
+      );
     } catch (err) {
-      setLoginError(`Cannot reach authentication server for ${provider} sign-in.`);
+      const verified = verifyOtpStandalone({ identifier: clean, otp: otpCode.trim(), name: authName.trim(), role: selectedRole });
+      if (!verified.ok) {
+        setLoginError(verified.error);
+        return;
+      }
+      applyAuthenticatedUser(verified.user, null, `Signed in as ${verified.user.name}.`);
     } finally {
       setAuthLoading(false);
     }
+  };
+
+  const handlePasswordAuthSignIn = async (e) => {
+    e.preventDefault();
+    setLoginError('');
+    const clean = authEmail.trim().toLowerCase();
+    if (!isValidIdentifier(clean)) {
+      setLoginError('Enter a valid email address or 10-digit phone number.');
+      return;
+    }
+    if (String(authPassword || '').length < 6) {
+      setLoginError('Password must be at least 6 characters.');
+      return;
+    }
+
+    setAuthLoading(true);
+    const isDoctorLogin = selectedRole === 'doctor' || clean === 'doctor@medco.in';
+    const endpoint = isDoctorLogin ? '/api/doctor/login' : '/api/auth/login';
+    try {
+      const res = await fetch(`${API_BASE}${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(
+          isDoctorLogin
+            ? { email: clean, password: authPassword }
+            : { identifier: clean, password: authPassword, method: 'password' }
+        )
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setLoginError(data?.error || 'Invalid email/phone or password.');
+        return;
+      }
+      const userObj = isDoctorLogin
+        ? { id: 'doc-sharma', name: data.doctor.name, identifier: data.doctor.email, regId: data.doctor.regId, role: 'doctor' }
+        : { ...data.user, role: data.role || data.user?.role || 'patient' };
+      applyAuthenticatedUser(userObj, data.token, `Signed in as ${userObj.name}.`);
+    } catch (err) {
+      const localRes = loginPasswordStandalone({ identifier: clean, password: authPassword });
+      if (!localRes.ok) {
+        if (localRes.notFound && !isDoctorLogin) {
+          setIsFirstTimeNotice(true);
+          setAuthMethod('register');
+        } else {
+          setLoginError(localRes.error);
+        }
+        return;
+      }
+      applyAuthenticatedUser(localRes.user, null, `Signed in as ${localRes.user.name}.`);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleRegisterAuthAccount = async (e) => {
+    e.preventDefault();
+    setLoginError('');
+    const cleanName = authName.trim();
+    const cleanEmail = authEmail.trim().toLowerCase();
+    if (!cleanName || !isValidIdentifier(cleanEmail) || String(authPassword || '').length < 6) {
+      setLoginError('Fill in full name, valid email/phone, and password (min 6 chars).');
+      return;
+    }
+
+    setAuthLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          name: cleanName,
+          identifier: cleanEmail,
+          phone: authPhone.trim(),
+          password: authPassword,
+          role: selectedRole
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setLoginError(data?.error || 'Could not create account.');
+        return;
+      }
+      applyAuthenticatedUser(
+        { ...data.user, role: data.role || 'patient' },
+        data.token,
+        `Welcome ${cleanName}! Account created & signed in.`
+      );
+    } catch (err) {
+      const localReg = registerStandalone({ name: cleanName, identifier: cleanEmail, password: authPassword, role: selectedRole });
+      if (!localReg.ok) {
+        setLoginError(localReg.error);
+        return;
+      }
+      applyAuthenticatedUser(localReg.user, null, `Welcome ${cleanName}! Account created & signed in.`);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleGoogleAuthLogin = async () => {
+    setLoginError('');
+    const completeGoogleSignIn = async (name, email) => {
+      setAuthLoading(true);
+      try {
+        const res = await fetch(`${API_BASE}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            provider: 'Google',
+            identifier: email,
+            name
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data?.success) {
+          setLoginError(data?.error || 'Google sign-in failed.');
+          return;
+        }
+        applyAuthenticatedUser({ ...data.user, provider: 'Google' }, data.token, `Authenticated with Google as ${data.user?.name || name}.`);
+      } catch (err) {
+        const localSocial = socialLoginStandalone({ provider: 'Google', identifier: email, name, role: selectedRole });
+        applyAuthenticatedUser({ ...localSocial.user, provider: 'Google' }, null, `Authenticated with Google as ${localSocial.user.name}.`);
+      } finally {
+        setAuthLoading(false);
+      }
+    };
+
+    if (GOOGLE_CLIENT_ID && typeof window !== 'undefined' && window.google?.accounts?.oauth2) {
+      try {
+        const client = window.google.accounts.oauth2.initTokenClient({
+          client_id: GOOGLE_CLIENT_ID,
+          scope: 'openid email profile',
+          callback: async (tokenResp) => {
+            if (tokenResp?.error || !tokenResp?.access_token) {
+              setLoginError(tokenResp?.error_description || 'Google authorization was cancelled.');
+              return;
+            }
+            try {
+              const uRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                headers: { Authorization: `Bearer ${tokenResp.access_token}` }
+              });
+              const u = await uRes.json();
+              if (!u?.email) throw new Error('Email permission not granted');
+              await completeGoogleSignIn(u.name || u.email.split('@')[0], u.email);
+            } catch (e) {
+              setLoginError(`Could not retrieve Google profile: ${e?.message || 'network error'}`);
+            }
+          },
+          error_callback: (err) => setLoginError(`Google Sign-In blocked (${err?.type || 'popup'}). Try Email OTP instead.`)
+        });
+        client.requestAccessToken({ prompt: 'select_account' });
+        return;
+      } catch (err) {
+        // Fall through to standard Google sign-in
+      }
+    }
+
+    const emailHint = authEmail.trim().includes('@') ? authEmail.trim().toLowerCase() : 'google.user@medco.in';
+    const nameHint = authName.trim() || (emailHint === 'google.user@medco.in' ? 'Google User' : emailHint.split('@')[0]);
+    await completeGoogleSignIn(nameHint, emailHint);
+  };
+
+  const handleFillDemoAuth = () => {
+    setLoginError('');
+    if (selectedRole === 'doctor') {
+      setAuthName('Dr. Sharma');
+      setAuthEmail('doctor@medco.in');
+      setAuthPassword('MedCo@2026');
+    } else {
+      setAuthName('Rahul Sharma');
+      setAuthEmail('patient@medco.in');
+      setAuthPassword('Patient@2026');
+    }
+    setAuthMethod('password');
   };
 
   const handleLogout = async () => {
@@ -1571,8 +1797,8 @@ function App() {
               </>
             ) : (
               <>
-                <button className="medco-btn-login" onClick={() => { setModalType('login'); setLoginMethod('password'); setLoginError(''); setOtpSent(false); }}>Log in</button>
-                <button className="medco-btn-signup" onClick={() => { setModalType('signup'); setLoginMethod('password'); setLoginError(''); setOtpSent(false); }}>Sign up</button>
+                <button className="medco-btn-login" onClick={() => openAuthModal('email')}>Log in</button>
+                <button className="medco-btn-signup" onClick={() => openAuthModal('register')}>Sign up</button>
               </>
             )}
           </div>
@@ -2117,153 +2343,44 @@ function App() {
         </AccessibleModal>
       )}
 
-      {modalType && (
-        <AccessibleModal title={`${modalType === 'signup' ? 'Sign up' : 'Log in'} to MedCo`} maxWidth="390px" onClose={() => setModalType(null)}>
-          <div style={{ display: 'flex', marginBottom: '16px', background: 'var(--bg-subtle)', padding: '4px', borderRadius: '8px' }}>
-            <button
-              type="button"
-              style={{ flex: 1, padding: '8px', border: 'none', background: loginMethod === 'password' ? 'var(--bg-card)' : 'transparent', color: 'var(--text-primary)', borderRadius: '6px', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
-              onClick={() => { setLoginMethod('password'); setLoginError(''); }}
-            >
-              Password / Email
-            </button>
-            <button
-              type="button"
-              style={{ flex: 1, padding: '8px', border: 'none', background: loginMethod === 'otp' ? 'var(--bg-card)' : 'transparent', color: 'var(--text-primary)', borderRadius: '6px', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
-              onClick={() => { setLoginMethod('otp'); setLoginError(''); }}
-            >
-              Phone + OTP
-            </button>
-          </div>
-
-          <form onSubmit={handleLoginSubmit}>
-            {loginMethod === 'password' ? (
-              <>
-                {modalType === 'signup' && (
-                  <input
-                    type="text"
-                    className="medco-input"
-                    placeholder="Full Name *"
-                    value={loginForm.name}
-                    onChange={(e) => setLoginForm({ ...loginForm, name: e.target.value })}
-                    style={{ marginBottom: '10px' }}
-                    required
-                  />
-                )}
-                <input
-                  type="text"
-                  className="medco-input"
-                  placeholder="Email address or Phone *"
-                  value={loginForm.identifier}
-                  onChange={(e) => { setLoginForm({ ...loginForm, identifier: e.target.value }); setLoginError(''); }}
-                  style={{ marginBottom: '10px', borderColor: loginError ? '#ef4444' : undefined }}
-                  required
-                />
-                <input
-                  type="password"
-                  className="medco-input"
-                  placeholder="Password (min 6 chars) *"
-                  value={loginForm.password}
-                  onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
-                  style={{ marginBottom: '6px' }}
-                  required
-                />
-              </>
-            ) : (
-              <>
-                <input
-                  type="text"
-                  className="medco-input"
-                  placeholder="10-digit Phone Number *"
-                  value={loginForm.identifier}
-                  onChange={(e) => { setLoginForm({ ...loginForm, identifier: e.target.value }); setLoginError(''); }}
-                  style={{ marginBottom: '10px', borderColor: loginError ? '#ef4444' : undefined }}
-                  required
-                />
-                {otpSent && (
-                  <input
-                    type="text"
-                    className="medco-input"
-                    placeholder="Enter 6-digit OTP *"
-                    value={loginForm.otp}
-                    onChange={(e) => setLoginForm({ ...loginForm, otp: e.target.value })}
-                    style={{ marginBottom: '10px' }}
-                    required
-                  />
-                )}
-              </>
-            )}
-
-            {loginError && <div style={{ color: '#ef4444', fontSize: '11px', marginBottom: '10px', fontWeight: 500 }}>{loginError}</div>}
-
-            <button type="submit" disabled={authLoading} className="medco-btn-primary" style={{ width: '100%', borderRadius: '8px', marginBottom: '10px', marginTop: '8px', opacity: authLoading ? 0.7 : 1 }}>
-              {authLoading
-                ? 'Authenticating...'
-                : loginMethod === 'otp' && !otpSent
-                ? 'Send OTP'
-                : modalType === 'signup'
-                ? 'Create Account'
-                : 'Continue'}
-            </button>
-
-            {modalType === 'login' && loginMethod === 'password' && (
-              <button
-                type="button"
-                className="medco-btn-secondary"
-                style={{ width: '100%', borderRadius: '8px', padding: '8px', fontSize: '12px', marginBottom: '14px' }}
-                onClick={() => setLoginForm({ name: 'Rahul Sharma', identifier: 'patient@medco.in', password: 'Patient@2026', otp: '' })}
-              >
-                Fill Demo Patient Credentials
-              </button>
-            )}
-          </form>
-
-          <div style={{ display: 'flex', alignItems: 'center', textAlign: 'center', color: 'var(--text-muted)', fontSize: '12px', marginBottom: '14px' }}>
-            <hr style={{ flex: 1, border: 'none', borderTop: '1px solid var(--border-color)' }} />
-            <span style={{ padding: '0 10px' }}>OR CONNECT WITH</span>
-            <hr style={{ flex: 1, border: 'none', borderTop: '1px solid var(--border-color)' }} />
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '14px' }}>
-            <button type="button" disabled={authLoading} className="medco-btn-secondary" style={{ width: '100%', padding: '9px', borderRadius: '8px' }} onClick={() => handleSocialLogin('Google')}>
-              Continue with Google
-            </button>
-            <button type="button" disabled={authLoading} className="medco-btn-secondary" style={{ width: '100%', padding: '9px', borderRadius: '8px' }} onClick={() => handleSocialLogin('Apple')}>
-              Continue with Apple
-            </button>
-          </div>
-
-          <div style={{ textAlign: 'center', fontSize: '12.5px', color: 'var(--text-muted)', marginBottom: '8px' }}>
-            {modalType === 'login' ? (
-              <>
-                New to MedCo?{' '}
-                <button
-                  type="button"
-                  onClick={() => { setModalType('signup'); setLoginMethod('password'); setLoginError(''); setOtpSent(false); }}
-                  style={{ background: 'none', border: 'none', color: 'var(--bg-accent)', fontWeight: 700, cursor: 'pointer', padding: 0 }}
-                >
-                  Create an account
-                </button>
-              </>
-            ) : (
-              <>
-                Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => { setModalType('login'); setLoginError(''); setOtpSent(false); }}
-                  style={{ background: 'none', border: 'none', color: 'var(--bg-accent)', fontWeight: 700, cursor: 'pointer', padding: 0 }}
-                >
-                  Log in
-                </button>
-              </>
-            )}
-          </div>
-
-          <button className="medco-btn-login" style={{ width: '100%', border: 'none' }} onClick={() => setModalType(null)}>
-            Cancel
-          </button>
-        </AccessibleModal>
-      )}
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        selectedRole={selectedRole}
+        setSelectedRole={setSelectedRole}
+        authRolePicked={authRolePicked}
+        setAuthRolePicked={setAuthRolePicked}
+        authMethod={authMethod}
+        setAuthMethod={setAuthMethod}
+        authName={authName}
+        setAuthName={setAuthName}
+        authEmail={authEmail}
+        setAuthEmail={setAuthEmail}
+        authPhone={authPhone}
+        setAuthPhone={setAuthPhone}
+        authPassword={authPassword}
+        setAuthPassword={setAuthPassword}
+        showPwd={showPwd}
+        setShowPwd={setShowPwd}
+        otpSent={otpSent}
+        setOtpSent={setOtpSent}
+        otpIsNewUser={otpIsNewUser}
+        isFirstTimeNotice={isFirstTimeNotice}
+        setIsFirstTimeNotice={setIsFirstTimeNotice}
+        otpCode={otpCode}
+        setOtpCode={setOtpCode}
+        devOtpHint={devOtpHint}
+        authLoading={authLoading}
+        authError={loginError}
+        setAuthError={setLoginError}
+        onContinueEmail={handleCheckEmailContinue}
+        onGoogleLogin={handleGoogleAuthLogin}
+        onSendOtp={handleSendAuthOtp}
+        onVerifyOtp={handleVerifyAuthOtp}
+        onPasswordSignIn={handlePasswordAuthSignIn}
+        onRegister={handleRegisterAuthAccount}
+        onFillDemo={handleFillDemoAuth}
+      />
 
       {/* Toast Notification Stack */}
       {toasts.length > 0 && (
