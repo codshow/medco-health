@@ -90,23 +90,23 @@ h1, h2, h3, .medco-title, .medco-logo-box {
 }
 
 .medco-nav-content {
-  max-width: 1380px;
+  max-width: 1400px;
   margin: 0 auto;
-  padding: 10px 24px;
+  padding: 10px 20px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: nowrap;
 }
 
 .medco-logo-box {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   text-decoration: none;
   font-weight: 800;
-  font-size: 18px;
+  font-size: 17px;
   color: var(--text-heading);
   flex-shrink: 0;
 }
@@ -114,8 +114,8 @@ h1, h2, h3, .medco-title, .medco-logo-box {
 .medco-logo-icon {
   background: var(--bg-accent);
   color: var(--text-on-accent);
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -130,21 +130,22 @@ h1, h2, h3, .medco-title, .medco-logo-box {
   padding: 3px;
   border-radius: 10px;
   border: 1px solid var(--border-color);
+  min-width: 0;
 }
 
 .medco-nav-pill {
   background: transparent;
   color: var(--text-secondary);
   border: none;
-  padding: 6px 9px;
+  padding: 5px 8px;
   border-radius: 7px;
   font-weight: 600;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 11.5px;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   transition: all 0.14s ease;
 }
 
@@ -160,7 +161,7 @@ h1, h2, h3, .medco-title, .medco-logo-box {
 
 .medco-btn-group {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
   flex-shrink: 0;
 }
@@ -168,15 +169,15 @@ h1, h2, h3, .medco-title, .medco-logo-box {
 .medco-btn-login {
   background: var(--bg-card);
   border: 1px solid var(--border-strong);
-  padding: 7px 13px;
+  padding: 6px 11px;
   border-radius: 8px;
   font-weight: 600;
-  font-size: 12.5px;
+  font-size: 12px;
   cursor: pointer;
   color: var(--text-primary);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   white-space: nowrap;
 }
 
@@ -188,10 +189,10 @@ h1, h2, h3, .medco-title, .medco-logo-box {
   background: var(--bg-ink);
   color: var(--bg-page);
   border: none;
-  padding: 7px 14px;
+  padding: 6px 12px;
   border-radius: 8px;
   font-weight: 600;
-  font-size: 12.5px;
+  font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -200,14 +201,15 @@ h1, h2, h3, .medco-title, .medco-logo-box {
   background: var(--bg-card);
   color: var(--text-secondary);
   border: 1px solid var(--border-color);
-  padding: 7px 10px;
+  padding: 6px 9px;
   border-radius: 8px;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  white-space: nowrap;
 }
 
 .medco-theme-btn:hover {
@@ -218,13 +220,13 @@ h1, h2, h3, .medco-title, .medco-logo-box {
 .medco-lang-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   background: var(--bg-card);
   color: var(--text-secondary);
   border: 1px solid var(--border-color);
-  padding: 6px 9px;
+  padding: 5px 8px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
 }
 
@@ -232,11 +234,11 @@ h1, h2, h3, .medco-title, .medco-logo-box {
   background: transparent;
   border: none;
   color: var(--text-heading);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
   outline: none;
-  max-width: 96px;
+  max-width: 82px;
 }
 
 .medco-user-menu-wrap {
@@ -246,17 +248,23 @@ h1, h2, h3, .medco-title, .medco-logo-box {
 .medco-user-pill-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   font-size: 12px;
   font-weight: 700;
   color: var(--text-heading);
   background: var(--bg-subtle);
   border: 1px solid var(--border-color);
   border-radius: 9999px;
-  padding: 6px 11px;
+  padding: 6px 10px;
   cursor: pointer;
   white-space: nowrap;
   transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.medco-user-pill-btn span {
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .medco-user-pill-btn:hover {

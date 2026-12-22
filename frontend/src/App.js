@@ -2216,20 +2216,13 @@ function App() {
               </select>
             </label>
 
-            <span
-              title={backendOnline ? 'Backend API & SSE connected on port 5001' : 'Standalone browser mode'}
-              style={{ fontSize: '11px', fontWeight: 700, padding: '5px 9px', borderRadius: '9999px', background: backendOnline ? 'var(--bg-emerald-soft)' : 'var(--bg-subtle)', color: backendOnline ? 'var(--bg-accent)' : 'var(--text-muted)' }}
-            >
-              {backendOnline ? 'Cloud Live' : 'Standalone'}
-            </span>
-
             <button
               className="medco-theme-btn"
               onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
-              title="Toggle Light / Dark Mode"
+              title={`Toggle Light / Dark Mode (${backendOnline ? 'Cloud Live' : 'Standalone'})`}
               aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
             >
-              {theme === 'light' ? <MoonIcon size={15} /> : <SunIcon size={15} />}
+              {theme === 'light' ? <MoonIcon size={14} /> : <SunIcon size={14} />}
               <span>{theme === 'light' ? 'Dark' : 'Light'}</span>
             </button>
 
@@ -2252,8 +2245,13 @@ function App() {
                   {profileMenuOpen && (
                     <div className="medco-user-menu" role="menu">
                       <div className="medco-user-menu-head">
-                        <div style={{ fontWeight: 800, fontSize: '13px', color: 'var(--text-heading)' }}>{sessionDisplayName}</div>
-                        <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', wordBreak: 'break-all' }}>{sessionIdentifier}</div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ fontWeight: 800, fontSize: '13px', color: 'var(--text-heading)' }}>{sessionDisplayName}</span>
+                          <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '9999px', background: backendOnline ? 'var(--bg-emerald-soft)' : 'var(--bg-subtle)', color: backendOnline ? 'var(--bg-accent)' : 'var(--text-muted)' }}>
+                            {backendOnline ? 'Cloud Live' : 'Standalone'}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', wordBreak: 'break-all', marginTop: '2px' }}>{sessionIdentifier}</div>
                       </div>
                       <button
                         type="button"
