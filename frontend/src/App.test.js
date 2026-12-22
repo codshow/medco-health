@@ -224,7 +224,7 @@ test('connects split two-column patient authentication with role chooser, JWT se
   expect(screen.getByRole('status', { name: /User greeting/i })).toHaveTextContent(/Welcome back,\s*Rahul Sharma/i);
   expect(JSON.parse(localStorage.getItem('medco_user_session')).token).toBe('patient-jwt-token');
   expect(screen.queryByRole('button', { name: /^Doctor Portal$/i })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /Doctor Login/i })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Doctor Login/i })).not.toBeInTheDocument();
 
   // Clicking user name opens dropdown with Doctor Login option
   fireEvent.click(screen.getByRole('button', { name: /Rahul Sharma/i }));

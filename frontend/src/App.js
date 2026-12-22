@@ -2317,14 +2317,6 @@ function App() {
                 </div>
 
                 <button className="medco-btn-login" onClick={handleLogout}>Log out</button>
-                <button
-                  type="button"
-                  className="medco-btn-login"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                  onClick={() => navigateTo('doctor-portal')}
-                >
-                  <ShieldIcon size={13} /> {doctorAuth ? 'Doctor Portal' : 'Doctor Login'}
-                </button>
               </>
             ) : (
               <>
