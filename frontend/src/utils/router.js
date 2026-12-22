@@ -8,6 +8,7 @@ export const VIEW_TO_PATH = {
   'video-consult': '/video-consult',
   'doctor-portal': '/doctor-portal',
   payments: '/billing',
+  ayushman: '/ayushman',
   admin: '/admin',
   payment: '/payment',
   confirmation: '/confirmation'

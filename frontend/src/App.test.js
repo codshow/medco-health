@@ -322,23 +322,22 @@ test('supports Ayushman Bharat ABHA ID linking and PM-JAY ₹0 cashless payment 
   global.fetch = jest.fn(() => Promise.reject(new Error('offline')));
   render(<App />);
 
-  // Home page displays Ayushman Bharat PM-JAY banner & official logo prominently
+  // Home page displays Ayushman Bharat PM-JAY top banner, official logo & navbar tab
   expect(screen.getByText(/Ayushman Bharat \(PM-JAY & ABHA Cashless Portal\)/i)).toBeInTheDocument();
   expect(screen.getByAltText(/Ayushman Bharat Pradhan Mantri Jan Arogya Yojana/i)).toHaveAttribute('src', '/images/ayushman-banner.jpg');
   expect(screen.getByAltText(/Ayushman Bharat PM-JAY Logo/i)).toHaveAttribute('src', '/images/ayushman-logo.png');
 
-  // Link ABHA & PM-JAY ID in My Records & Rx
-  fireEvent.click(screen.getByRole('button', { name: /My Records & Rx/i }));
-  expect(screen.getByText(/Ayushman Bharat \(ABHA Health ID & PM-JAY Cover\)/i)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /Link ABHA \/ PM-JAY ID/i }));
+  // Dedicated Ayushman Bharat navbar option opens Ayushman Portal & links ABHA ID
+  fireEvent.click(screen.getByRole('button', { name: /Ayushman Bharat/i }));
+  expect(screen.getByText(/Ayushman Bharat • PM-JAY & ABHA Portal/i)).toBeInTheDocument();
   fireEvent.change(screen.getByPlaceholderText(/91-4821-7390-1248/i), { target: { value: '91482173901248' } });
   fireEvent.change(screen.getByPlaceholderText(/yourname@abdm/i), { target: { value: 'rahul@abdm' } });
   fireEvent.change(screen.getByPlaceholderText(/PMJAY-WB-2026-8419/i), { target: { value: 'PMJAY-WB-2026-8419' } });
-  fireEvent.click(screen.getByRole('button', { name: /Verify & Save Ayushman ID/i }));
-  expect(screen.getByText(/91-4821-7390-1248/i)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Verify & Link Ayushman Card/i }));
+  expect(await screen.findByText(/91-4821-7390-1248/i)).toBeInTheDocument();
 
   // Claim ₹0 Cashless Cover (PM-JAY) in Billing & Pay
-  fireEvent.click(screen.getByRole('button', { name: /Billing & Pay/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Claim ₹0 Cashless Visit \(PM-JAY\)/i }));
   fireEvent.click(screen.getByRole('button', { name: /Proceed to Pay ₹399/i }));
   fireEvent.click(screen.getByRole('button', { name: /^PM-JAY$/i }));
   expect(screen.getByText(/Ayushman Bharat PM-JAY Cashless/i)).toBeInTheDocument();
