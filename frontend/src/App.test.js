@@ -41,7 +41,7 @@ test('renders MedCo home hero, navigation views, language switcher, and toggles 
   expect(screen.getByRole('button', { name: 'Personal Nurse AI' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /My Records & Rx/i })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Doctor Portal/i })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /Doctor Login/i })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Doctor Login/i })).not.toBeInTheDocument();
 
   const langSelect = screen.getByLabelText(/Select Language/i);
   fireEvent.change(langSelect, { target: { value: 'hi' } });
@@ -70,13 +70,17 @@ test('navigates to 3D Live Vitals Dashboard, starts disconnected by default, upd
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
-test('gates Doctor Portal behind credentials and authenticates demo practitioner', async () => {
+test('gates Doctor Portal behind credentials and authenticates demo practitioner via unified Login role chooser', async () => {
   render(<App />);
-  fireEvent.click(screen.getByRole('button', { name: /Doctor Login/i }));
-  expect(screen.getByText(/Doctor Portal Sign-In/i)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Doctor Login/i })).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole('button', { name: /Fill Demo Credentials/i }));
-  fireEvent.click(screen.getByRole('button', { name: /Authenticate & Enter Doctor Portal/i }));
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Doctor/i }));
+  expect(screen.getByText(/Practitioner Portal Sign In/i)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /Sign in using Password/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Fill Demo Doctor Credentials/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Sign In →/i }));
   expect(await screen.findByText(/Duty Status: Available/i)).toBeInTheDocument();
 });
 

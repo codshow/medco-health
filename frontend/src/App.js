@@ -2320,14 +2320,6 @@ function App() {
               <>
                 <button className="medco-btn-login" onClick={() => openAuthModal('email')}>Log in</button>
                 <button className="medco-btn-signup" onClick={() => openAuthModal('register')}>Sign up</button>
-                <button
-                  type="button"
-                  className="medco-btn-login"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                  onClick={() => navigateTo('doctor-portal')}
-                >
-                  <ShieldIcon size={13} /> Doctor Login
-                </button>
               </>
             )}
           </div>
