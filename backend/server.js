@@ -1025,6 +1025,7 @@ async function createApp({ dbFile } = {}) {
     const smtp = getSmtpConfig();
     res.json({
       success: true,
+      storageMode: db.mode,
       adminEmail: ADMIN_EMAIL,
       smtpConfigured: smtp.configured,
       smtpUser: smtp.user || null,

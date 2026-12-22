@@ -9,8 +9,8 @@ function isValidEmail(val) {
 }
 
 function getSmtpConfig() {
-  const user = (process.env.SMTP_USER || '').trim();
-  const pass = (process.env.SMTP_PASS || '').trim();
+  const user = (process.env.SMTP_USER || process.env.SMTP_EMAIL || '').trim();
+  const pass = (process.env.SMTP_PASS || process.env.SMTP_APP_PASSWORD || '').trim();
   const host = (process.env.SMTP_HOST || (user.endsWith('@gmail.com') ? 'smtp.gmail.com' : '')).trim();
   const port = Number(process.env.SMTP_PORT) || 465;
   const secure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : port === 465;

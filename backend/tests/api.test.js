@@ -73,6 +73,7 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.equal(healthRes.headers['x-content-type-options'], 'nosniff');
     assert.equal(healthRes.headers['x-frame-options'], 'DENY');
     assert.equal(healthRes.json.status, 'healthy');
+    assert.equal(healthRes.json.storageMode, 'sqlite');
 
     // 2. Patient registration & duplicate prevention
     const regRes = await requestApp(app, 'POST', '/api/auth/register', {

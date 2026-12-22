@@ -157,6 +157,9 @@ export default function AdminPortalView({
             <span className="medco-status-chip online">
               <ShieldIcon size={12} /> Verified Owner: {OWNER_ADMIN_EMAIL}
             </span>
+            <span className="medco-status-chip online">
+              DB: {overview?.storageMode === 'mongodb' ? 'MongoDB Atlas' : overview?.storageMode === 'sqlite' ? 'SQLite (medco.db)' : 'Local Storage'}
+            </span>
             <span className={`medco-status-chip ${overview?.smtpConfigured ? 'online' : 'warn'}`}>
               <MailIcon size={12} /> {overview?.smtpConfigured ? `Live SMTP (${overview.smtpUser})` : 'Outbox Mode (Add SMTP_PASS in backend/.env for Gmail delivery)'}
             </span>
