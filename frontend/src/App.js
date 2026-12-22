@@ -1064,20 +1064,28 @@ function App() {
       return;
     }
 
-    const fallbackPay = recordedPayment || {
-      id: `PAYREC-${Date.now()}`,
-      invoiceNo: `INV-MC-${Math.floor(100000 + Math.random() * 900000)}`,
-      orderId: currentBooking.orderId,
-      paymentId: currentBooking.transactionId,
-      signature: 'hmac_sandbox_verified',
-      patientName: payerName,
-      email: payerEmail,
-      description: `${currentBooking.selectedDoctor} (${currentBooking.speciality})`,
-      category: 'Consultation',
-      amount: finalAmount,
-      method: String(paymentMethod || 'upi').toUpperCase(),
-      status: 'Paid',
-      createdAt: new Date().toISOString()
+    const fallbackPay = {
+      ...(recordedPayment || {
+        id: `PAYREC-${Date.now()}`,
+        invoiceNo: `INV-MC-${Math.floor(100000 + Math.random() * 900000)}`,
+        orderId: currentBooking.orderId,
+        paymentId: currentBooking.transactionId,
+        signature: 'hmac_sandbox_verified',
+        patientName: payerName,
+        email: payerEmail,
+        description: `${currentBooking.selectedDoctor} (${currentBooking.speciality})`,
+        category: 'Consultation',
+        amount: finalAmount,
+        method: String(paymentMethod || 'upi').toUpperCase(),
+        status: 'Paid',
+        createdAt: new Date().toISOString()
+      }),
+      baseAmount: Number(billingMeta.baseAmount) || currentBooking.fee || finalAmount,
+      discountAmount: Number(billingMeta.discountAmount) || 0,
+      promoCode: billingMeta.promoCode || null,
+      paymentDetail: billingMeta.paymentDetail || String(paymentMethod || 'upi').toUpperCase(),
+      serviceNotes: billingMeta.serviceNotes || '',
+      patientId: userSession?.id || payerEmail
     };
     setPayments((prev) => [fallbackPay, ...prev]);
     setLatestConfirmedOrder(fallbackPay);
@@ -1110,7 +1118,7 @@ function App() {
     navigateTo('confirmation');
   };
 
-  const handleDirectCheckout = async ({ pkg, patientName, email, method, promoCode }) => {
+  const handleDirectCheckout = async ({ pkg, patientName, email, method, promoCode, discountAmount = 0, paymentDetail }) => {
     setPaymentProcessing(true);
     let orderId = `MC-ORD-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
     const paymentId = `pay_${Math.random().toString(36).slice(2, 12)}`;
@@ -1148,9 +1156,18 @@ function App() {
         return;
       }
       if (verifyData.payment) {
-        setPayments((prev) => [verifyData.payment, ...prev]);
-        setLatestConfirmedOrder(verifyData.payment);
-        addToast(`Order Confirmed (${verifyData.payment.orderId}) • Receipt emailed to ${email} & ${OWNER_ADMIN_EMAIL}.`, 'success');
+        const enrichedPay = {
+          ...verifyData.payment,
+          baseAmount: Number(pkg.basePrice) || Number(pkg.price),
+          discountAmount: Number(discountAmount) || 0,
+          promoCode: promoCode || null,
+          paymentDetail: paymentDetail || verifyData.payment.method,
+          serviceNotes: pkg.desc || '',
+          patientId: userSession?.id || email
+        };
+        setPayments((prev) => [enrichedPay, ...prev]);
+        setLatestConfirmedOrder(enrichedPay);
+        addToast(`Order Confirmed (${enrichedPay.orderId}) • Receipt emailed to ${email} & ${OWNER_ADMIN_EMAIL}.`, 'success');
       }
     } catch (err) {
       const localPay = {
@@ -1164,7 +1181,13 @@ function App() {
         description: `${pkg.title}${promoCode ? ` (${promoCode})` : ''}`,
         category: pkg.category,
         amount: pkg.price,
+        baseAmount: Number(pkg.basePrice) || Number(pkg.price),
+        discountAmount: Number(discountAmount) || 0,
+        promoCode: promoCode || null,
         method: String(method || 'upi').toUpperCase(),
+        paymentDetail: paymentDetail || String(method || 'upi').toUpperCase(),
+        serviceNotes: pkg.desc || '',
+        patientId: userSession?.id || email,
         status: 'Paid',
         createdAt: new Date().toISOString()
       };

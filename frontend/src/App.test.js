@@ -285,6 +285,23 @@ test('opens Payment Portal and hides Admin tab from non-admin users until owner 
 
   const confirmedMatches = await screen.findAllByText(/Order Confirmed \(MC-ORD-/i);
   expect(confirmedMatches.length).toBeGreaterThanOrEqual(1);
+
+  const writtenChunks = [];
+  const origOpen = window.open;
+  window.open = jest.fn(() => ({
+    document: {
+      write: (html) => writtenChunks.push(html),
+      close: jest.fn()
+    }
+  }));
+  fireEvent.click(screen.getByRole('button', { name: /Download Receipt PDF/i }));
+  const invoiceHtml = writtenChunks.join('');
+  expect(invoiceHtml).toContain('TAX &amp; CLINICAL INVOICE');
+  expect(invoiceHtml).toContain('Rupees Three Hundred Nineteen Only');
+  expect(invoiceHtml).toContain('MedCo Healthcare Systems');
+  expect(invoiceHtml).toContain('kumarishav1456@gmail.com');
+  window.open = origOpen;
+
   const standaloneOutbox = JSON.parse(localStorage.getItem('medco_standalone_emails') || '[]');
   expect(standaloneOutbox.some((m) => m.to === 'patient@medco.in')).toBe(true);
   expect(standaloneOutbox.some((m) => m.to === 'kumarishav1456@gmail.com')).toBe(true);
