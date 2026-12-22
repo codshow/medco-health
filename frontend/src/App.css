@@ -390,11 +390,116 @@ h1, h2, h3, .medco-title, .medco-logo-box {
 .medco-hero {
   max-width: 1280px;
   margin: 0 auto;
-  padding: 32px 24px 40px 24px;
+  padding: 44px 24px 36px 24px;
   display: grid;
   grid-template-columns: 1.08fr 0.92fr;
   gap: 48px;
   align-items: center;
+}
+
+/* Native OEM Ayushman Top Announcement Ribbon */
+.medco-scheme-ribbon {
+  background: linear-gradient(90deg, rgba(5, 150, 105, 0.09) 0%, rgba(245, 158, 11, 0.09) 100%);
+  border-bottom: 1px solid var(--border-color);
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.medco-scheme-ribbon-inner {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 7px 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.medco-scheme-pill {
+  background: #f59e0b;
+  color: #0f172a;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  letter-spacing: 0.05em;
+}
+
+.medco-ribbon-link {
+  background: transparent;
+  border: none;
+  color: var(--bg-accent);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 3px 6px;
+}
+
+.medco-ribbon-link:hover {
+  text-decoration: underline;
+}
+
+.medco-ribbon-cta {
+  background: var(--bg-accent);
+  color: var(--text-on-accent);
+  border: none;
+  border-radius: 9999px;
+  padding: 4px 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Integrated Two-Column Ayushman Showcase */
+.medco-ayushman-section {
+  max-width: 1280px;
+  margin: 10px auto 48px auto;
+  padding: 0 24px;
+  width: 100%;
+}
+
+.medco-ayushman-spotlight {
+  display: grid;
+  grid-template-columns: 1.25fr 0.75fr;
+  gap: 24px;
+  align-items: center;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 18px;
+  padding: 22px;
+  box-shadow: var(--shadow-sm);
+}
+
+.medco-ayushman-banner-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #ffffff;
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.medco-ayushman-banner-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+
+.medco-ayushman-info {
+  display: flex;
+  flex-direction: column;
+}
+
+.medco-ayushman-perks {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.7;
+  font-weight: 500;
 }
 
 .medco-hero-greeting {
@@ -1417,7 +1522,8 @@ h1, h2, h3, .medco-title, .medco-logo-box {
   .medco-nav-content {
     flex-wrap: wrap;
   }
-  .medco-hero {
+  .medco-hero,
+  .medco-ayushman-spotlight {
     grid-template-columns: 1fr;
   }
   .medco-features-grid,
