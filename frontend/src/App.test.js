@@ -359,3 +359,19 @@ test('opens Notification Center popover and Legal compliance modals from footer'
   fireEvent.click(screen.getByRole('button', { name: /^Close$/i }));
   expect(screen.queryByText(/MedCo Privacy & DPDP Telemetry Policy/i)).not.toBeInTheDocument();
 });
+
+test('submits Get in Touch inquiry and logs dual email updates for user and admin', async () => {
+  global.fetch = jest.fn(() => Promise.reject(new Error('offline')));
+  render(<App />);
+
+  expect(screen.getByText(/Get in Touch with MedCo/i)).toBeInTheDocument();
+  fireEvent.change(screen.getByPlaceholderText(/Your Full Name \*/i), { target: { value: 'Shivam Yadav' } });
+  fireEvent.change(screen.getByPlaceholderText(/Your Email Address \*/i), { target: { value: 'shivam@example.com' } });
+  fireEvent.change(screen.getByPlaceholderText(/Write your question or update request.../i), { target: { value: 'Need appointment confirmation mail' } });
+  fireEvent.click(screen.getByRole('button', { name: /Send Message \(Get in Touch\)/i }));
+
+  expect(await screen.findByText(/Inquiry Sent \(INQ-/i)).toBeInTheDocument();
+  const outbox = JSON.parse(localStorage.getItem('medco_standalone_emails') || '[]');
+  expect(outbox.some((m) => m.to === 'shivam@example.com' && m.eventType === 'GET_IN_TOUCH')).toBe(true);
+  expect(outbox.some((m) => m.to === 'kumarishav1456@gmail.com' && m.eventType === 'GET_IN_TOUCH')).toBe(true);
+});

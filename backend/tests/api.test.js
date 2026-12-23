@@ -342,6 +342,19 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.equal(scopedPay.status, 200);
     assert.ok(scopedPay.json.payments.every((p) => p.email === 'testpatient@medco.in'));
 
+    const contactRes = await requestApp(app, 'POST', '/api/contact', {
+      body: {
+        name: 'Shivam Yadav',
+        email: 'shivam@example.com',
+        phone: '9876543210',
+        topic: 'Smartwatch BLE Pairing',
+        message: 'Need help pairing my watch'
+      }
+    });
+    assert.equal(contactRes.status, 201);
+    assert.ok(contactRes.json.ticketId.startsWith('INQ-'));
+    assert.deepEqual(contactRes.json.emailedTo, ['shivam@example.com', 'kumarishav1456@gmail.com']);
+
     const overviewRes = await requestApp(app, 'GET', '/api/admin/overview', {
       headers: { Authorization: `Bearer ${adminToken}` }
     });
@@ -350,6 +363,9 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'USER_REGISTER' && m.to === 'testpatient@medco.in'));
     assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'USER_REGISTER' && m.to === 'kumarishav1456@gmail.com'));
     assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'PAYMENT_VERIFIED' && m.to === 'kumarishav1456@gmail.com'));
+    assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'APPOINTMENT_CREATED' && m.to === 'kumarishav1456@gmail.com'));
+    assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'GET_IN_TOUCH' && m.to === 'shivam@example.com'));
+    assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'GET_IN_TOUCH' && m.to === 'kumarishav1456@gmail.com'));
     assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'ADMIN_UPDATE'));
 
     // 13. Verify persistence across fresh server boot

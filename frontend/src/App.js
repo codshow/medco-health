@@ -292,10 +292,29 @@ function App() {
   const [paymentMethod, setPaymentMethod] = useState('upi');
   const [paymentProcessing, setPaymentProcessing] = useState(false);
   const [latestConfirmedOrder, setLatestConfirmedOrder] = useState(null);
+  const [contactModalOpen, setContactModalOpen] = useState(false);
+  const [contactSending, setContactSending] = useState(false);
+  const [contactTicket, setContactTicket] = useState(null);
+  const [contactForm, setContactForm] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    topic: 'General Support & Consultation',
+    message: ''
+  });
 
   const sendDualUpdateEmail = useCallback(({ userEmail, subject, eventType = 'CLINICAL_UPDATE', title, summary, highlights = [] }) => {
     const cleanUser = String(userEmail || sessionIdentifier || '').trim().toLowerCase();
     const target = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanUser) ? cleanUser : OWNER_ADMIN_EMAIL;
+    const payload = { userEmail: target, subject, eventType, title, summary, highlights };
+
+    logStandaloneEmail({
+      to: target,
+      subject,
+      eventType,
+      summary
+    });
+
     fetch(`${API_BASE}/api/notifications/update`, {
       method: 'POST',
       headers: {
@@ -303,15 +322,19 @@ function App() {
         ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {})
       },
       credentials: 'include',
-      body: JSON.stringify({ userEmail: target, subject, eventType, title, summary, highlights })
-    }).catch(() => {
-      logStandaloneEmail({
-        to: target,
-        subject,
-        eventType,
-        summary
+      body: JSON.stringify(payload)
+    })
+      .then((r) => {
+        if (!r.ok) throw new Error('Backend update notify failed');
+      })
+      .catch(() => {
+        // Fallback to Vercel Serverless /api/notify when local Express backend is unreachable
+        fetch('/api/notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }).catch(() => {});
       });
-    });
   }, [sessionIdentifier, sessionToken]);
 
   // AI Personal Nurse Multi-Turn State
@@ -402,6 +425,13 @@ function App() {
           if (email === OWNER_ADMIN_EMAIL || localSocial.user.role === 'admin') {
             setAdminAuth({ id: localSocial.user.id, name: localSocial.user.name, email, role: 'admin', token: null });
           }
+          sendDualUpdateEmail({
+            userEmail: email,
+            subject: `MedCo Google Sign-In Alert (${localSocial.user.name})`,
+            eventType: 'USER_LOGIN',
+            title: 'Google Account Signed In',
+            summary: `${localSocial.user.name} (${email}) signed in to MedCo via Google.`
+          });
           addToast(`Signed in with Google as ${localSocial.user.name}.`, 'success');
         }
       })
@@ -412,7 +442,7 @@ function App() {
     return () => {
       active = false;
     };
-  }, [addToast, setAdminAuth, setDoctorAuth, setUserSession]);
+  }, [addToast, sendDualUpdateEmail, setAdminAuth, setDoctorAuth, setUserSession]);
 
   // Greeting, Backend Health & Initial Sync
   useEffect(() => {
@@ -941,16 +971,29 @@ function App() {
     setContactError(false);
 
     const roomId = `MC-ROOM-${Math.floor(1000 + Math.random() * 9000)}`;
-    const sessionPayload = { ...consultForm, roomId, role: 'patient', type: 'Instant Video Consult' };
+    const ownerEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(consultForm.contact.trim()) ? consultForm.contact.trim().toLowerCase() : sessionIdentifier;
+    const sessionPayload = { ...consultForm, ownerEmail, roomId, role: 'patient', type: 'Instant Video Consult' };
     try {
-      await fetch(`${API_BASE}/api/appointments`, {
+      const res = await fetch(`${API_BASE}/api/appointments`, {
         method: 'POST',
         headers: patientHeaders(),
         credentials: 'include',
         body: JSON.stringify(sessionPayload)
       });
+      if (!res.ok) throw new Error('Backend offline');
     } catch (err) {
-      // Offline fallback allowed
+      sendDualUpdateEmail({
+        userEmail: ownerEmail,
+        subject: `MedCo Instant Video Consult Confirmed (${roomId})`,
+        eventType: 'APPOINTMENT_CREATED',
+        title: 'Instant Video Consultation Room Active',
+        summary: `Patient ${consultForm.patientName} started a ${consultForm.speciality} video consultation (Room ${roomId}).`,
+        highlights: [
+          { label: 'Room ID', value: roomId },
+          { label: 'Speciality', value: consultForm.speciality },
+          { label: 'Contact', value: consultForm.contact }
+        ]
+      });
     }
     setConsultationModal(false);
     setActiveVideoSession(sessionPayload);
@@ -1010,13 +1053,27 @@ function App() {
       // Offline order fallback
     }
 
-    setCurrentBooking({
+    const bookingObj = {
       id: Date.now(),
       orderId,
       transactionId: 'pay_' + Math.random().toString(36).substring(2, 12),
       fee,
       status: 'Confirmed',
+      ownerEmail: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(appointmentForm.contact.trim()) ? appointmentForm.contact.trim().toLowerCase() : sessionIdentifier,
       ...appointmentForm
+    };
+    setCurrentBooking(bookingObj);
+    sendDualUpdateEmail({
+      userEmail: bookingObj.ownerEmail,
+      subject: `MedCo Slot Reserved: ${appointmentForm.selectedDoctor} on ${appointmentForm.date}`,
+      eventType: 'APPOINTMENT_CREATED',
+      title: 'Appointment Slot Reserved — Complete Checkout',
+      summary: `${appointmentForm.patientName} selected ${appointmentForm.selectedDoctor} (${appointmentForm.speciality}) on ${appointmentForm.date} at ${appointmentForm.timeSlot}.`,
+      highlights: [
+        { label: 'Doctor', value: appointmentForm.selectedDoctor },
+        { label: 'Date & Slot', value: `${appointmentForm.date} | ${appointmentForm.timeSlot}` },
+        { label: 'Mode', value: appointmentForm.visitMode }
+      ]
     });
     setAppointmentModal(false);
     navigateTo('payment');
@@ -1058,13 +1115,16 @@ function App() {
       verified = Boolean(verifyData?.verified);
       recordedPayment = verifyData?.payment || null;
     } catch (err) {
-      logStandaloneEmail({
-        to: payerEmail,
+      sendDualUpdateEmail({
+        userEmail: payerEmail,
         subject: isPmjay
           ? `Ayushman PM-JAY Cashless Approved (${currentBooking.orderId})`
           : `Order Confirmed (${currentBooking.orderId}) — MedCo Receipt (₹${finalAmount})`,
         eventType: 'PAYMENT_VERIFIED',
-        summary: isPmjay ? `PM-JAY cashless consultation (${billingMeta.pmjayCardId || 'Verified Card'})` : `Consultation paid via ${String(effectiveMethod).toUpperCase()}`
+        title: isPmjay ? 'Ayushman PM-JAY Cashless Claim Approved' : 'Order Confirmed & Payment Verified',
+        summary: isPmjay
+          ? `PM-JAY cashless consultation (${billingMeta.pmjayCardId || 'Verified Card'}) confirmed for ${currentBooking.selectedDoctor}.`
+          : `Paid ₹${finalAmount} via ${String(effectiveMethod).toUpperCase()} for ${currentBooking.selectedDoctor} on ${currentBooking.date} (${currentBooking.timeSlot}).`
       });
     }
 
@@ -1116,14 +1176,21 @@ function App() {
       ...prev
     ]);
     try {
-      await fetch(`${API_BASE}/api/appointments`, {
+      const apptRes = await fetch(`${API_BASE}/api/appointments`, {
         method: 'POST',
         headers: patientHeaders(),
         credentials: 'include',
-        body: JSON.stringify(currentBooking)
+        body: JSON.stringify({ ...currentBooking, ownerEmail: payerEmail })
       });
+      if (!apptRes.ok) throw new Error('Backend offline');
     } catch (err) {
-      // Local state already updated
+      sendDualUpdateEmail({
+        userEmail: payerEmail,
+        subject: `MedCo Appointment Confirmed: ${currentBooking.selectedDoctor} on ${currentBooking.date}`,
+        eventType: 'APPOINTMENT_CREATED',
+        title: 'Appointment Confirmed',
+        summary: `Consultation with ${currentBooking.selectedDoctor} (${currentBooking.speciality}) on ${currentBooking.date} (${currentBooking.timeSlot}) is confirmed.`
+      });
     }
     setPaymentProcessing(false);
     addToast(`Order Confirmed (${fallbackPay.orderId}) • Receipt emailed to ${payerEmail} & ${OWNER_ADMIN_EMAIL}.`, 'success');
@@ -1212,11 +1279,17 @@ function App() {
       };
       setPayments((prev) => [localPay, ...prev]);
       setLatestConfirmedOrder(localPay);
-      logStandaloneEmail({
-        to: email,
+      sendDualUpdateEmail({
+        userEmail: email,
         subject: `Order Confirmed (${orderId}) — MedCo Receipt ${localPay.invoiceNo} (₹${pkg.price})`,
         eventType: 'PAYMENT_VERIFIED',
-        summary: `Paid ₹${pkg.price} for ${pkg.title}`
+        title: isPmjay ? 'Ayushman PM-JAY Cashless Approved' : 'Order Confirmed & Receipt Issued',
+        summary: `Paid ₹${pkg.price} for ${pkg.title} via ${String(method || 'upi').toUpperCase()}.`,
+        highlights: [
+          { label: 'Order ID', value: orderId },
+          { label: 'Invoice No', value: localPay.invoiceNo },
+          { label: 'Amount', value: `₹${pkg.price}` }
+        ]
       });
       addToast(`Order Confirmed (${orderId}) • Receipt logged for ${email} & ${OWNER_ADMIN_EMAIL}.`, 'success');
     } finally {
@@ -1225,43 +1298,67 @@ function App() {
   };
 
   const handleCancelAppointment = async (id) => {
+    const targetAppt = appointments.find((a) => String(a.id) === String(id));
     setAppointments((prev) => prev.map((a) => (String(a.id) === String(id) ? { ...a, status: 'Cancelled' } : a)));
     try {
-      await fetch(`${API_BASE}/api/appointments/${id}`, {
+      const res = await fetch(`${API_BASE}/api/appointments/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'Cancelled' })
       });
+      if (!res.ok) throw new Error('Backend offline');
     } catch (err) {
-      // Local state updated
+      sendDualUpdateEmail({
+        userEmail: targetAppt?.ownerEmail || sessionIdentifier,
+        subject: `MedCo Appointment Cancelled (#${id})`,
+        eventType: 'APPOINTMENT_UPDATED',
+        title: 'Appointment Cancelled',
+        summary: `Appointment with ${targetAppt?.selectedDoctor || 'Doctor'} on ${targetAppt?.date || ''} has been cancelled.`
+      });
     }
     addToast('Appointment cancelled and time slot released.', 'warning');
   };
 
   const handleRescheduleAppointment = async (id, date, timeSlot) => {
+    const targetAppt = appointments.find((a) => String(a.id) === String(id));
     setAppointments((prev) => prev.map((a) => (String(a.id) === String(id) ? { ...a, date, timeSlot, status: 'Rescheduled' } : a)));
     try {
-      await fetch(`${API_BASE}/api/appointments/${id}`, {
+      const res = await fetch(`${API_BASE}/api/appointments/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ date, timeSlot, status: 'Rescheduled' })
       });
+      if (!res.ok) throw new Error('Backend offline');
     } catch (err) {
-      // Local state updated
+      sendDualUpdateEmail({
+        userEmail: targetAppt?.ownerEmail || sessionIdentifier,
+        subject: `MedCo Appointment Rescheduled to ${date}`,
+        eventType: 'APPOINTMENT_UPDATED',
+        title: 'Appointment Rescheduled',
+        summary: `Rescheduled ${targetAppt?.selectedDoctor || 'consultation'} to ${date} (${timeSlot}).`
+      });
     }
     addToast(`Appointment rescheduled to ${date} (${timeSlot}).`, 'success');
   };
 
   const handleCompleteAppointment = async (id) => {
+    const targetAppt = appointments.find((a) => String(a.id) === String(id));
     setAppointments((prev) => prev.map((a) => (String(a.id) === String(id) ? { ...a, status: 'Completed' } : a)));
     try {
-      await fetch(`${API_BASE}/api/appointments/${id}`, {
+      const res = await fetch(`${API_BASE}/api/appointments/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'Completed' })
       });
+      if (!res.ok) throw new Error('Backend offline');
     } catch (err) {
-      // Local state updated
+      sendDualUpdateEmail({
+        userEmail: targetAppt?.ownerEmail || sessionIdentifier,
+        subject: `MedCo Consultation Completed (#${id})`,
+        eventType: 'APPOINTMENT_UPDATED',
+        title: 'Consultation Completed',
+        summary: `Consultation with ${targetAppt?.selectedDoctor || 'Practitioner'} marked completed.`
+      });
     }
     addToast('Consultation marked completed.', 'success');
   };
@@ -1270,14 +1367,21 @@ function App() {
     const updated = { ...profile, ...patch, ownerId: sessionIdentifier || profile?.ownerId || 'patient@medco.in' };
     setProfile(updated);
     try {
-      await fetch(`${API_BASE}/api/profile`, {
+      const res = await fetch(`${API_BASE}/api/profile`, {
         method: 'PUT',
         headers: patientHeaders(),
         credentials: 'include',
         body: JSON.stringify(updated)
       });
+      if (!res.ok) throw new Error('Backend offline');
     } catch (err) {
-      // Local saved
+      sendDualUpdateEmail({
+        userEmail: updated.ownerId,
+        subject: `MedCo Profile & Clinical Details Updated (${updated.name || updated.ownerId})`,
+        eventType: 'PROFILE_UPDATED',
+        title: 'Clinical Profile Updated',
+        summary: `Updated allergies (${(updated.allergies || []).join(', ') || 'None'}), ABHA (${updated.abhaNumber || 'Not linked'}), and PM-JAY (${updated.pmjayBeneficiaryId || 'Not linked'}).`
+      });
     }
     addToast('Clinical profile & allergies saved.', 'success');
   };
@@ -1285,14 +1389,21 @@ function App() {
   const handleUpdateThresholds = async (newThresholds) => {
     setProfile((prev) => ({ ...prev, thresholds: newThresholds }));
     try {
-      await fetch(`${API_BASE}/api/doctor/thresholds`, {
+      const res = await fetch(`${API_BASE}/api/doctor/thresholds`, {
         method: 'PUT',
         headers: docHeaders(),
         credentials: 'include',
         body: JSON.stringify({ ownerId: profile?.ownerId || 'patient@medco.in', thresholds: newThresholds })
       });
+      if (!res.ok) throw new Error('Backend offline');
     } catch (err) {
-      // Local saved
+      sendDualUpdateEmail({
+        userEmail: profile?.ownerId,
+        subject: `MedCo Vitals Safety Limits Updated`,
+        eventType: 'THRESHOLDS_UPDATED',
+        title: 'Clinical Thresholds Updated',
+        summary: `Updated BP limit ${newThresholds.sysHigh}/${newThresholds.diaHigh} mmHg & HR ${newThresholds.hrHigh} bpm.`
+      });
     }
     addToast(`Personalized thresholds updated (BP ${newThresholds.sysHigh}/${newThresholds.diaHigh} mmHg, HR ${newThresholds.hrHigh} bpm).`, 'success');
   };
@@ -1489,33 +1600,43 @@ function App() {
     };
     setRefillRequests((prev) => [newReq, ...prev]);
     try {
-      await fetch(`${API_BASE}/api/prescriptions/refill`, {
+      const res = await fetch(`${API_BASE}/api/prescriptions/refill`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rxId: rx.rxId, patientName: rx.patientName, medication: medNames, email: sessionIdentifier })
       });
+      if (!res.ok) throw new Error('Backend offline');
     } catch (err) {
-      logStandaloneEmail({
-        to: sessionIdentifier || OWNER_ADMIN_EMAIL,
+      sendDualUpdateEmail({
+        userEmail: sessionIdentifier,
         subject: `MedCo Refill Request Received (${rx.rxId})`,
         eventType: 'REFILL_REQUESTED',
-        summary: `Refill requested for ${medNames}`
+        title: 'Medication Refill Request Submitted',
+        summary: `Refill requested for ${medNames} (${rx.rxId}).`
       });
     }
     addToast(`Refill alert sent to Doctor Portal & emailed to ${sessionIdentifier || OWNER_ADMIN_EMAIL}.`, 'success');
   };
 
   const handleResolveRefill = async (reqId, nextStatus) => {
+    const targetReq = refillRequests.find((r) => r.id === reqId);
     setRefillRequests((prev) => prev.map((r) => (r.id === reqId ? { ...r, status: nextStatus } : r)));
     try {
-      await fetch(`${API_BASE}/api/prescriptions/refill/${reqId}`, {
+      const res = await fetch(`${API_BASE}/api/prescriptions/refill/${reqId}`, {
         method: 'PATCH',
         headers: docHeaders(),
         credentials: 'include',
         body: JSON.stringify({ status: nextStatus })
       });
+      if (!res.ok) throw new Error('Backend offline');
     } catch (err) {
-      // Local state updated
+      sendDualUpdateEmail({
+        userEmail: targetReq?.email || sessionIdentifier,
+        subject: `MedCo Refill Update: ${nextStatus} (${targetReq?.rxId || reqId})`,
+        eventType: 'REFILL_UPDATED',
+        title: `Prescription Refill ${nextStatus}`,
+        summary: `Refill request ${reqId} (${targetReq?.medication || 'Medication'}) marked as ${nextStatus}.`
+      });
     }
     addToast(`Refill request ${nextStatus.toLowerCase()}.`, nextStatus === 'Approved' ? 'success' : 'warning');
   };
@@ -1541,14 +1662,21 @@ function App() {
     };
     setPrescriptions((prev) => [newRx, ...prev]);
     try {
-      await fetch(`${API_BASE}/api/prescriptions`, {
+      const res = await fetch(`${API_BASE}/api/prescriptions`, {
         method: 'POST',
         headers: docHeaders(),
         credentials: 'include',
         body: JSON.stringify(newRx)
       });
+      if (!res.ok) throw new Error('Backend offline');
     } catch (err) {
-      // Local state updated
+      sendDualUpdateEmail({
+        userEmail: sessionIdentifier,
+        subject: `MedCo Digital Prescription Issued (${newRx.rxId})`,
+        eventType: 'RX_ISSUED',
+        title: `New Official Digital Prescription (${newRx.rxId})`,
+        summary: `Issued for ${patient.name} — Diagnosis: ${diagnosis}. Medications: ${medications.map((m) => m.name).join(', ')}.`
+      });
     }
     addToast(`Official Digital Rx (${newRx.rxId}) published to Patient Records!`, 'success');
   };
@@ -1801,6 +1929,13 @@ function App() {
         return;
       }
       applyAuthenticatedUser(verified.user, null, `Signed in as ${verified.user.name}.`, Boolean(verified.isNew));
+      sendDualUpdateEmail({
+        userEmail: clean,
+        subject: `MedCo OTP Sign-In Alert (${verified.user.name})`,
+        eventType: 'USER_LOGIN',
+        title: 'Security Login Notification',
+        summary: `${verified.user.name} (${clean}) signed in via OTP.`
+      });
     } finally {
       setAuthLoading(false);
     }
@@ -1854,6 +1989,13 @@ function App() {
         return;
       }
       applyAuthenticatedUser(localRes.user, null, `Signed in as ${localRes.user.name}.`, false);
+      sendDualUpdateEmail({
+        userEmail: clean,
+        subject: `MedCo Login Alert — Signed in as ${localRes.user.name}`,
+        eventType: 'USER_LOGIN',
+        title: 'Security Login Notification',
+        summary: `${localRes.user.name} (${clean}) signed in cleanly.`
+      });
     } finally {
       setAuthLoading(false);
     }
@@ -1901,6 +2043,13 @@ function App() {
         return;
       }
       applyAuthenticatedUser(localReg.user, null, `Welcome ${cleanName}! Account created & signed in.`, true);
+      sendDualUpdateEmail({
+        userEmail: cleanEmail,
+        subject: `Welcome to MedCo Healthcare, ${cleanName}!`,
+        eventType: 'USER_REGISTER',
+        title: 'Account Created Successfully',
+        summary: `New MedCo account created for ${cleanName} (${cleanEmail}).`
+      });
     } finally {
       setAuthLoading(false);
     }
@@ -1942,6 +2091,13 @@ function App() {
           `Authenticated with Google as ${localSocial.user.name}.`,
           Boolean(localSocial.isNew)
         );
+        sendDualUpdateEmail({
+          userEmail: email,
+          subject: `MedCo Google Sign-In Alert (${localSocial.user.name})`,
+          eventType: 'USER_LOGIN',
+          title: 'Google Sign-In Notification',
+          summary: `${localSocial.user.name} (${email}) authenticated via Google.`
+        });
       } finally {
         setAuthLoading(false);
       }
@@ -2193,6 +2349,57 @@ function App() {
     }
   };
 
+  const handleContactSubmit = async (e) => {
+    e.preventDefault();
+    const cleanName = String(contactForm.name || '').trim();
+    const cleanEmail = String(contactForm.email || '').trim().toLowerCase();
+    const cleanMessage = String(contactForm.message || '').trim();
+    if (!cleanName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || !cleanMessage) {
+      addToast('Please fill in your name, valid email address, and message.', 'error');
+      return;
+    }
+    setContactSending(true);
+    let ticketId = `INQ-${Date.now().toString().slice(-6)}`;
+    try {
+      const res = await fetch(`${API_BASE}/api/contact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: cleanName,
+          email: cleanEmail,
+          phone: contactForm.phone.trim(),
+          topic: contactForm.topic,
+          message: cleanMessage
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data?.ticketId) {
+        ticketId = data.ticketId;
+      } else {
+        throw new Error('Backend offline');
+      }
+    } catch (err) {
+      sendDualUpdateEmail({
+        userEmail: cleanEmail,
+        subject: `MedCo Get in Touch (${ticketId}) — ${contactForm.topic}`,
+        eventType: 'GET_IN_TOUCH',
+        title: `Support Inquiry Received (${ticketId})`,
+        summary: `Message from ${cleanName} (${cleanEmail}${contactForm.phone ? `, ${contactForm.phone}` : ''}): "${cleanMessage}"`,
+        highlights: [
+          { label: 'Ticket ID', value: ticketId },
+          { label: 'Topic', value: contactForm.topic },
+          { label: 'Name', value: cleanName },
+          { label: 'Email', value: cleanEmail }
+        ]
+      });
+    } finally {
+      setContactSending(false);
+    }
+    setContactTicket({ ticketId, email: cleanEmail, topic: contactForm.topic });
+    setContactForm({ name: '', email: '', phone: '', topic: 'General Support & Consultation', message: '' });
+    addToast(`Message sent (${ticketId}) • Confirmation emailed to you & ${OWNER_ADMIN_EMAIL}.`, 'success');
+  };
+
   const handleLogout = async () => {
     try {
       await fetch(`${API_BASE}/api/auth/logout`, {
@@ -2427,6 +2634,22 @@ function App() {
                         }}
                       >
                         <FileRxIcon size={14} /> My Records &amp; Rx
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="medco-user-menu-item"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          setContactForm((f) => ({
+                            ...f,
+                            name: f.name || sessionDisplayName || '',
+                            email: f.email || (sessionIdentifier && sessionIdentifier.includes('@') ? sessionIdentifier : '')
+                          }));
+                          setContactModalOpen(true);
+                        }}
+                      >
+                        <PhoneCallIcon size={14} /> Get in Touch / Support
                       </button>
                       {isOwnerAdmin && (
                         <button
@@ -2680,6 +2903,83 @@ function App() {
                     Open Ayushman Portal →
                   </button>
                 </div>
+              </div>
+            </div>
+          </section>
+          {/* Get in Touch Section on Home */}
+          <section className="medco-ayushman-section" style={{ marginTop: '14px' }}>
+            <div className="medco-surface" style={{ padding: '24px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '24px', alignItems: 'start' }}>
+                <div>
+                  <span className="medco-status-chip online" style={{ marginBottom: '8px' }}>24/7 Clinical &amp; Technical Desk</span>
+                  <h2 style={{ margin: '0 0 8px 0', fontSize: '22px', fontWeight: 800, color: 'var(--text-heading)' }}>
+                    Get in Touch with MedCo
+                  </h2>
+                  <p style={{ fontSize: '13.5px', color: 'var(--text-secondary)', lineHeight: 1.65, margin: '0 0 14px 0' }}>
+                    Need help booking a specialist, pairing your smartwatch, verifying Ayushman Bharat PM-JAY cashless coverage, or checking billing receipts? Reach out directly—both you and the MedCo administrator receive instant email confirmation.
+                  </p>
+                  <div style={{ display: 'grid', gap: '8px', fontSize: '13px', color: 'var(--text-secondary)' }}>
+                    <div><strong>Support Email:</strong> {OWNER_ADMIN_EMAIL}</div>
+                    <div><strong>24/7 Helpline:</strong> +91-1800-108-MEDCO (Emergency: 112 / 108)</div>
+                    <div><strong>Campus Desk:</strong> Haldia Health-Tech Campus, West Bengal 721657</div>
+                  </div>
+                </div>
+
+                <form onSubmit={handleContactSubmit} style={{ display: 'grid', gap: '10px' }}>
+                  {contactTicket && (
+                    <div style={{ background: 'var(--bg-emerald-soft)', border: '1px solid var(--bg-accent)', borderRadius: '10px', padding: '10px 12px', fontSize: '12.5px', fontWeight: 700, color: 'var(--text-heading)' }}>
+                      Inquiry Sent ({contactTicket.ticketId}) • Confirmation mailed to {contactTicket.email} &amp; {OWNER_ADMIN_EMAIL}.
+                    </div>
+                  )}
+                  <div className="medco-form-2col">
+                    <input
+                      required
+                      className="medco-input"
+                      placeholder="Your Full Name *"
+                      value={contactForm.name}
+                      onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })}
+                    />
+                    <input
+                      required
+                      type="email"
+                      className="medco-input"
+                      placeholder="Your Email Address *"
+                      value={contactForm.email}
+                      onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })}
+                    />
+                  </div>
+                  <div className="medco-form-2col">
+                    <input
+                      type="tel"
+                      className="medco-input"
+                      placeholder="Phone Number (optional)"
+                      value={contactForm.phone}
+                      onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })}
+                    />
+                    <select
+                      className="medco-select"
+                      value={contactForm.topic}
+                      onChange={(e) => setContactForm({ ...contactForm, topic: e.target.value })}
+                    >
+                      <option value="General Support & Consultation">General Support &amp; Consultation</option>
+                      <option value="Appointment & Telehealth Help">Appointment &amp; Telehealth Help</option>
+                      <option value="Smartwatch BLE Pairing">Smartwatch BLE Pairing</option>
+                      <option value="Ayushman Bharat PM-JAY Query">Ayushman Bharat PM-JAY Query</option>
+                      <option value="Billing & Payment Receipt">Billing &amp; Payment Receipt</option>
+                    </select>
+                  </div>
+                  <textarea
+                    required
+                    rows={3}
+                    className="medco-textarea"
+                    placeholder="Write your question or update request..."
+                    value={contactForm.message}
+                    onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })}
+                  />
+                  <button type="submit" disabled={contactSending} className="medco-btn-primary" style={{ width: '100%' }}>
+                    {contactSending ? 'Sending & Mailing Confirmation...' : 'Send Message (Get in Touch) →'}
+                  </button>
+                </form>
               </div>
             </div>
           </section>
@@ -3281,6 +3581,68 @@ function App() {
         </AccessibleModal>
       )}
 
+      {contactModalOpen && (
+        <AccessibleModal
+          open={contactModalOpen}
+          onClose={() => setContactModalOpen(false)}
+          title="Get in Touch with MedCo"
+        >
+          <form onSubmit={handleContactSubmit} style={{ display: 'grid', gap: '10px' }}>
+            {contactTicket && (
+              <div style={{ background: 'var(--bg-emerald-soft)', border: '1px solid var(--bg-accent)', borderRadius: '10px', padding: '10px 12px', fontSize: '12px', fontWeight: 700 }}>
+                Ticket {contactTicket.ticketId} sent! Emails dispatched to {contactTicket.email} &amp; {OWNER_ADMIN_EMAIL}.
+              </div>
+            )}
+            <input
+              required
+              className="medco-input"
+              placeholder="Your Full Name *"
+              value={contactForm.name}
+              onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })}
+            />
+            <input
+              required
+              type="email"
+              className="medco-input"
+              placeholder="Your Email Address *"
+              value={contactForm.email}
+              onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })}
+            />
+            <div className="medco-form-2col">
+              <input
+                type="tel"
+                className="medco-input"
+                placeholder="Phone (optional)"
+                value={contactForm.phone}
+                onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })}
+              />
+              <select
+                className="medco-select"
+                value={contactForm.topic}
+                onChange={(e) => setContactForm({ ...contactForm, topic: e.target.value })}
+              >
+                <option value="General Support & Consultation">General Support</option>
+                <option value="Appointment & Telehealth Help">Appointment Help</option>
+                <option value="Smartwatch BLE Pairing">Smartwatch Help</option>
+                <option value="Ayushman Bharat PM-JAY Query">Ayushman PM-JAY</option>
+                <option value="Billing & Payment Receipt">Billing &amp; Invoices</option>
+              </select>
+            </div>
+            <textarea
+              required
+              rows={3}
+              className="medco-textarea"
+              placeholder="Write your message..."
+              value={contactForm.message}
+              onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })}
+            />
+            <button type="submit" disabled={contactSending} className="medco-btn-primary" style={{ width: '100%' }}>
+              {contactSending ? 'Sending...' : 'Send Message →'}
+            </button>
+          </form>
+        </AccessibleModal>
+      )}
+
       <footer className="medco-footer">
         <div className="medco-footer-inner">
           <div>
@@ -3288,6 +3650,7 @@ function App() {
             <span style={{ marginLeft: '10px', color: 'var(--text-muted)' }}>Emergency Helpline: 112 / 108</span>
           </div>
           <div className="medco-footer-links">
+            <button type="button" className="medco-footer-link" onClick={() => setContactModalOpen(true)}>Get in Touch</button>
             <button type="button" className="medco-footer-link" onClick={() => setLegalModal('privacy')}>Privacy Policy</button>
             <button type="button" className="medco-footer-link" onClick={() => setLegalModal('terms')}>Terms &amp; Disclaimer</button>
             <button type="button" className="medco-footer-link" onClick={() => setLegalModal('telemedicine')}>Telemedicine Consent</button>

@@ -775,23 +775,22 @@ async function createApp({ dbFile } = {}) {
     };
     await db.addRefillRequest(request);
     broadcastEvent('refill_requested', request);
-    if (isValidEmail(request.email)) {
-      dispatchEmail({
-        to: request.email,
-        subject: `MedCo Refill Request Received (${request.rxId})`,
-        eventType: 'REFILL_REQUESTED',
-        title: 'Medication Refill Request Submitted',
-        preheader: request.rxId,
-        bodyLines: [`Your refill request for ${request.medication} has been routed to the Doctor Portal.`],
-        highlights: [
-          { label: 'Request ID', value: request.id },
-          { label: 'Medication', value: request.medication },
-          { label: 'Status', value: 'Pending Doctor Review' }
-        ],
-        db,
-        broadcastEvent
-      }).catch(() => {});
-    }
+    const refillTarget = isValidEmail(request.email) ? request.email : ADMIN_EMAIL;
+    dispatchEmail({
+      to: refillTarget,
+      subject: `MedCo Refill Request Received (${request.rxId})`,
+      eventType: 'REFILL_REQUESTED',
+      title: 'Medication Refill Request Submitted',
+      preheader: request.rxId,
+      bodyLines: [`Refill request for ${request.medication} by ${request.patientName} has been routed to the Doctor Portal.`],
+      highlights: [
+        { label: 'Request ID', value: request.id },
+        { label: 'Medication', value: request.medication },
+        { label: 'Status', value: 'Pending Doctor Review' }
+      ],
+      db,
+      broadcastEvent
+    }).catch(() => {});
     res.json({ success: true, request });
   });
 
@@ -804,22 +803,21 @@ async function createApp({ dbFile } = {}) {
     const updated = await db.updateRefillStatus(id, status);
     await db.logAudit({ actor: req.user.identifier, role: 'doctor', action: 'REFILL_DECISION', detail: `Refill ${id} -> ${status}` });
     broadcastEvent('refill_updated', { id, status, request: updated });
-    if (updated?.email && isValidEmail(updated.email)) {
-      dispatchEmail({
-        to: updated.email,
-        subject: `MedCo Refill Update: ${status} (${updated.rxId})`,
-        eventType: 'REFILL_UPDATED',
-        title: `Prescription Refill ${status}`,
-        preheader: updated.rxId,
-        bodyLines: [`Your practitioner marked refill request ${id} (${updated.medication}) as ${status}.`],
-        highlights: [
-          { label: 'Rx ID', value: updated.rxId },
-          { label: 'Decision', value: status }
-        ],
-        db,
-        broadcastEvent
-      }).catch(() => {});
-    }
+    const decisionTarget = isValidEmail(updated?.email) ? updated.email : ADMIN_EMAIL;
+    dispatchEmail({
+      to: decisionTarget,
+      subject: `MedCo Refill Update: ${status} (${updated?.rxId || id})`,
+      eventType: 'REFILL_UPDATED',
+      title: `Prescription Refill ${status}`,
+      preheader: updated?.rxId || id,
+      bodyLines: [`Your practitioner marked refill request ${id} (${updated?.medication || 'Medication'}) as ${status}.`],
+      highlights: [
+        { label: 'Rx ID', value: updated?.rxId || id },
+        { label: 'Decision', value: status }
+      ],
+      db,
+      broadcastEvent
+    }).catch(() => {});
     return res.json({ success: true, request: updated });
   });
 
@@ -1008,36 +1006,40 @@ async function createApp({ dbFile } = {}) {
         });
       }
     }
+    const explicitOwner = isValidEmail(req.body?.ownerEmail) ? String(req.body.ownerEmail).trim().toLowerCase() : null;
+    const contactEmail = isValidEmail(req.body?.contact) ? String(req.body.contact).trim().toLowerCase() : null;
+    const userEmail = isValidEmail(req.user?.identifier) ? String(req.user.identifier).trim().toLowerCase() : null;
+    const resolvedOwnerEmail = explicitOwner || contactEmail || userEmail || null;
+
     const booking = {
       id: 'MC-' + Date.now(),
       ...req.body,
-      ownerEmail: isValidEmail(req.body?.contact) ? String(req.body.contact).trim().toLowerCase() : (req.user?.identifier || null),
+      ownerEmail: resolvedOwnerEmail,
       createdAt: new Date().toISOString()
     };
     await db.addAppointment(booking);
     broadcastEvent('appointment_created', booking);
 
-    const notifyTo = isValidEmail(booking.ownerEmail) ? booking.ownerEmail : (isValidEmail(req.user?.identifier) ? req.user.identifier : null);
-    if (notifyTo) {
-      dispatchEmail({
-        to: notifyTo,
-        subject: `MedCo Appointment Confirmed: ${booking.selectedDoctor || 'Specialist'} on ${booking.date || 'Upcoming'}`,
-        eventType: 'APPOINTMENT_CREATED',
-        title: 'Appointment Confirmed',
-        preheader: `Ref #${booking.id}`,
-        bodyLines: [
-          `Hello ${booking.patientName}, your consultation with ${booking.selectedDoctor || 'a MedCo specialist'} is confirmed.`
-        ],
-        highlights: [
-          { label: 'Booking Ref', value: `#${booking.id}` },
-          { label: 'Doctor', value: `${booking.selectedDoctor || 'MedCo Specialist'} (${booking.speciality || 'General'})` },
-          { label: 'Date & Slot', value: `${booking.date || 'Today'} | ${booking.timeSlot || 'Instant'}` },
-          { label: 'Mode', value: booking.visitMode || booking.type || 'Telehealth' }
-        ],
-        db,
-        broadcastEvent
-      }).catch(() => {});
-    }
+    const notifyTo = resolvedOwnerEmail || ADMIN_EMAIL;
+    dispatchEmail({
+      to: notifyTo,
+      subject: `MedCo Appointment Confirmed: ${booking.selectedDoctor || 'Specialist'} on ${booking.date || 'Upcoming'}`,
+      eventType: 'APPOINTMENT_CREATED',
+      title: 'Appointment Confirmed',
+      preheader: `Ref #${booking.id}`,
+      bodyLines: [
+        `Hello ${booking.patientName}, your consultation with ${booking.selectedDoctor || 'a MedCo specialist'} is confirmed.`
+      ],
+      highlights: [
+        { label: 'Booking Ref', value: `#${booking.id}` },
+        { label: 'Doctor', value: `${booking.selectedDoctor || 'MedCo Specialist'} (${booking.speciality || 'General'})` },
+        { label: 'Date & Slot', value: `${booking.date || 'Today'} | ${booking.timeSlot || 'Instant'}` },
+        { label: 'Mode', value: booking.visitMode || booking.type || 'Telehealth' },
+        ...(booking.contact ? [{ label: 'Contact', value: String(booking.contact) }] : [])
+      ],
+      db,
+      broadcastEvent
+    }).catch(() => {});
 
     res.json({ success: true, booking });
   });
@@ -1077,24 +1079,24 @@ async function createApp({ dbFile } = {}) {
     }
     broadcastEvent('appointment_updated', updated);
 
-    const notifyTo = isValidEmail(updated.ownerEmail) ? updated.ownerEmail : (isValidEmail(updated.contact) ? updated.contact : (isValidEmail(req.user?.identifier) ? req.user.identifier : null));
-    if (notifyTo) {
-      dispatchEmail({
-        to: notifyTo,
-        subject: `MedCo Appointment ${updated.status}: #${updated.id}`,
-        eventType: 'APPOINTMENT_UPDATED',
-        title: `Appointment ${updated.status}`,
-        preheader: `${updated.selectedDoctor || 'MedCo Consultation'}`,
-        bodyLines: [`Your appointment status has been updated to ${updated.status}.`],
-        highlights: [
-          { label: 'Booking Ref', value: `#${updated.id}` },
-          { label: 'Schedule', value: `${updated.date || '-'} | ${updated.timeSlot || '-'}` },
-          { label: 'Status', value: updated.status }
-        ],
-        db,
-        broadcastEvent
-      }).catch(() => {});
-    }
+    const notifyTo = isValidEmail(updated.ownerEmail)
+      ? updated.ownerEmail
+      : (isValidEmail(updated.contact) ? updated.contact : (isValidEmail(req.user?.identifier) ? req.user.identifier : ADMIN_EMAIL));
+    dispatchEmail({
+      to: notifyTo,
+      subject: `MedCo Appointment ${updated.status}: #${updated.id}`,
+      eventType: 'APPOINTMENT_UPDATED',
+      title: `Appointment ${updated.status}`,
+      preheader: `${updated.selectedDoctor || 'MedCo Consultation'}`,
+      bodyLines: [`Your appointment status has been updated to ${updated.status}.`],
+      highlights: [
+        { label: 'Booking Ref', value: `#${updated.id}` },
+        { label: 'Schedule', value: `${updated.date || '-'} | ${updated.timeSlot || '-'}` },
+        { label: 'Status', value: updated.status }
+      ],
+      db,
+      broadcastEvent
+    }).catch(() => {});
 
     return res.json({ success: true, booking: updated });
   });
@@ -1196,6 +1198,50 @@ async function createApp({ dbFile } = {}) {
     return res.json({ success: true, sentCount: dispatched.length, emails: dispatched });
   });
 
+  // Get in Touch / Support Contact Inquiry (dual email to user & admin)
+  app.post('/api/contact', async (req, res) => {
+    const { name, email, phone = '', topic = 'General Support', message } = req.body || {};
+    const cleanName = String(name || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanMessage = String(message || '').trim();
+    if (!cleanName || !isValidEmail(cleanEmail) || !cleanMessage) {
+      return res.status(400).json({ success: false, error: 'Name, valid email address, and message are required.' });
+    }
+    const ticketId = `INQ-${Date.now().toString().slice(-6)}`;
+    await db.logAudit({
+      actor: cleanEmail,
+      role: req.user?.role || 'guest',
+      action: 'CONTACT_INQUIRY',
+      detail: `${ticketId} • ${topic} from ${cleanName}`
+    });
+    const record = await dispatchEmail({
+      to: cleanEmail,
+      subject: `MedCo Get in Touch (${ticketId}) — ${topic}`,
+      eventType: 'GET_IN_TOUCH',
+      title: `Support Inquiry Received (${ticketId})`,
+      preheader: `${topic} • ${cleanName}`,
+      bodyLines: [
+        `Thank you ${cleanName} for contacting MedCo Healthcare. Our team has received your inquiry and sent a copy to the administrator.`,
+        `Message: "${cleanMessage}"`
+      ],
+      highlights: [
+        { label: 'Ticket ID', value: ticketId },
+        { label: 'Topic', value: topic },
+        { label: 'Name', value: cleanName },
+        { label: 'Email', value: cleanEmail },
+        ...(phone ? [{ label: 'Phone', value: String(phone) }] : [])
+      ],
+      db,
+      broadcastEvent
+    });
+    return res.status(201).json({
+      success: true,
+      ticketId,
+      emailedTo: [...new Set([cleanEmail, ADMIN_EMAIL])],
+      email: record
+    });
+  });
+
   // Unified Dual-Email Update Trigger (sends to both user email and owner kumarishav1456@gmail.com)
   app.post('/api/notifications/update', async (req, res) => {
     const { userEmail, subject, eventType = 'CLINICAL_UPDATE', title, summary, highlights = [] } = req.body || {};
@@ -1270,6 +1316,21 @@ async function createApp({ dbFile } = {}) {
       detail: `Updated ${ownerId} limits to BP ${clean.sysHigh}/${clean.diaHigh}, HR ${clean.hrHigh}`
     });
     broadcastEvent('thresholds_updated', { ownerId, thresholds: clean });
+    dispatchEmail({
+      to: isValidEmail(ownerId) ? ownerId : ADMIN_EMAIL,
+      subject: `MedCo Vitals Safety Limits Updated (${ownerId})`,
+      eventType: 'THRESHOLDS_UPDATED',
+      title: 'Clinical Telemetry Thresholds Updated',
+      preheader: req.user.name || req.user.identifier,
+      bodyLines: [`Practitioner updated alert limits to BP ${clean.sysHigh}/${clean.diaHigh} mmHg, HR ${clean.hrHigh} bpm, SpO2 < ${clean.spo2Low}%.`],
+      highlights: [
+        { label: 'Target Patient', value: ownerId },
+        { label: 'BP Limit', value: `${clean.sysHigh}/${clean.diaHigh} mmHg` },
+        { label: 'HR Limit', value: `${clean.hrHigh} bpm` }
+      ],
+      db,
+      broadcastEvent
+    }).catch(() => {});
     return res.json({ success: true, profile });
   });
 
