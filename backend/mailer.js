@@ -40,7 +40,7 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;');
 }
 
-function buildEmailHtml({ title, preheader, bodyLines = [], highlights = [], footerNote }) {
+function buildEmailHtml({ title, preheader, bodyLines = [], highlights = [], otpCode = null, footerNote }) {
   const highlightRows = highlights
     .map(
       (h) => `
@@ -50,6 +50,15 @@ function buildEmailHtml({ title, preheader, bodyLines = [], highlights = [], foo
       </tr>`
     )
     .join('');
+
+  const otpHighlight = otpCode || (highlights.find((h) => /one-time|otp/i.test(String(h.label || '')))?.value);
+  const otpCardHtml = otpHighlight
+    ? `<div style="margin:18px 0;padding:18px;border-radius:12px;background:#ecfdf5;border:1.5px dashed #0f766e;text-align:center;">
+         <div style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#0f766e;margin-bottom:6px;">One-Time Verification Code</div>
+         <div style="font-size:32px;font-weight:800;letter-spacing:8px;color:#020617;font-family:monospace;">${escapeHtml(otpHighlight)}</div>
+         <div style="font-size:11.5px;color:#475569;margin-top:6px;">Valid for 5 minutes • Never share this code with anyone</div>
+       </div>`
+    : '';
 
   const paragraphs = bodyLines
     .map((line) => `<p style="margin:0 0 12px 0;color:#334155;font-size:14px;line-height:1.6;">${escapeHtml(line)}</p>`)
@@ -65,6 +74,7 @@ function buildEmailHtml({ title, preheader, bodyLines = [], highlights = [], foo
         </div>
         <div style="padding:24px;">
           ${paragraphs}
+          ${otpCardHtml}
           ${
             highlights.length > 0
               ? `<table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">${highlightRows}</table>`

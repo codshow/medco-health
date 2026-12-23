@@ -380,10 +380,14 @@ async function createApp({ dbFile } = {}) {
     }
 
     const isProd = process.env.NODE_ENV === 'production';
+    const smtp = getSmtpConfig();
     return res.json({
       success: true,
       is_new_user: !existing,
-      message: `OTP generated for ${clean}.`,
+      emailDelivered: Boolean(isEmail && smtp.configured),
+      message: isEmail && smtp.configured
+        ? `6-digit verification code sent to ${clean}.`
+        : `OTP generated for ${clean}.`,
       ...(isProd ? {} : { demoOtp: otp })
     });
   });

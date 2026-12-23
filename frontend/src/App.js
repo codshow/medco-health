@@ -1873,13 +1873,56 @@ function App() {
       setOtpIsNewUser(Boolean(data.is_new_user));
       setOtpSent(true);
       setAuthMethod('otp');
-      setDevOtpHint(data.demoOtp ? `Verification code generated (OTP: ${data.demoOtp})` : `6-digit OTP sent to ${clean}.`);
+      if (data.emailDelivered) {
+        setDevOtpHint(`6-digit OTP sent to ${clean}. Check your inbox (and Spam/Promotions).`);
+      } else {
+        setDevOtpHint(data.demoOtp ? `Fallback OTP (configure SMTP in .env for inbox delivery): ${data.demoOtp}` : `6-digit OTP sent to ${clean}.`);
+      }
     } catch (err) {
       const localOtp = requestOtpStandalone(clean);
       setOtpIsNewUser(localOtp.is_new_user);
       setOtpSent(true);
       setAuthMethod('otp');
-      setDevOtpHint(`Verification code generated (OTP: ${localOtp.otp})`);
+
+      const isEmailTarget = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+      let vercelSent = false;
+      if (isEmailTarget) {
+        logStandaloneEmail({
+          to: clean,
+          subject: `MedCo Login Verification OTP: ${localOtp.otp}`,
+          eventType: 'OTP_REQUEST',
+          summary: `Verification code dispatched to ${clean}`
+        });
+        try {
+          const vRes = await fetch('/api/notify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userEmail: clean,
+              subject: `MedCo Login Verification OTP: ${localOtp.otp}`,
+              eventType: 'OTP_REQUEST',
+              title: 'Your 6-Digit MedCo Verification Code',
+              summary: 'Use the 6-digit one-time verification code below to sign in securely to your MedCo account.',
+              otpCode: localOtp.otp,
+              highlights: [
+                { label: 'One-Time Code', value: localOtp.otp },
+                { label: 'Account', value: clean },
+                { label: 'Expires In', value: '5 minutes' }
+              ]
+            })
+          });
+          const vData = await vRes.json();
+          vercelSent = Boolean(vRes.ok && vData?.smtpConfigured && Array.isArray(vData?.sent) && vData.sent.some((s) => s.status === 'sent'));
+        } catch (e) {
+          vercelSent = false;
+        }
+      }
+
+      if (vercelSent) {
+        setDevOtpHint(`6-digit OTP sent to ${clean}. Check your inbox (and Spam/Promotions).`);
+      } else {
+        setDevOtpHint(`SMTP not set on Vercel yet — Demo OTP: ${localOtp.otp} (set SMTP_USER & SMTP_PASS in Vercel Env Vars for live Gmail OTPs).`);
+      }
     } finally {
       setAuthLoading(false);
     }
