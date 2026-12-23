@@ -167,18 +167,30 @@ async function createApp({ dbFile } = {}) {
     }
   }
 
-  const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:3000,http://127.0.0.1:3000')
+  const envOrigins = (process.env.CORS_ORIGIN || '')
     .split(',')
-    .map((o) => o.trim());
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const allowedOrigins = Array.from(new Set([
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'https://medco-health-q2p1-woad.vercel.app',
+    ...envOrigins
+  ]));
 
   app.use(securityHeadersMiddleware);
   app.use(express.json({ limit: '5mb' }));
   app.use(cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin) || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+      if (
+        !origin ||
+        allowedOrigins.includes(origin) ||
+        /^https:\/\/medco-health[a-z0-9-]*\.vercel\.app$/i.test(origin) ||
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+      ) {
         return callback(null, true);
       }
-      return callback(new Error('Origin not allowed by MedCo CORS policy'));
+      return callback(null, false);
     },
     credentials: true
   }));
