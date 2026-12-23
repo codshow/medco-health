@@ -276,7 +276,7 @@ test('opens Payment Portal and hides Admin tab from non-admin users until owner 
   expect(screen.getByText(/MedCo Payment Portal & Billing/i)).toBeInTheDocument();
   expect(screen.getByText(/Verified Invoices & Receipts/i)).toBeInTheDocument();
 
-  // Promo code + Krishi-Sarthi interactive checkout gateway + dual email confirmation
+  // Promo code + interactive checkout gateway + dual email confirmation
   fireEvent.change(screen.getByPlaceholderText(/Promo code/i), { target: { value: 'MEDCO20' } });
   fireEvent.click(screen.getByRole('button', { name: /^Apply$/i }));
   fireEvent.click(screen.getByRole('button', { name: /Proceed to Pay ₹319/i }));
@@ -340,7 +340,7 @@ test('supports Ayushman Bharat ABHA ID linking and PM-JAY ₹0 cashless payment 
   fireEvent.click(screen.getByRole('button', { name: /Claim ₹0 Cashless Visit \(PM-JAY\)/i }));
   fireEvent.click(screen.getByRole('button', { name: /Proceed to Pay ₹399/i }));
   fireEvent.click(screen.getByRole('button', { name: /^PM-JAY$/i }));
-  expect(screen.getByText(/Ayushman Bharat PM-JAY Cashless/i)).toBeInTheDocument();
+  expect(screen.getAllByText(/Ayushman Bharat PM-JAY Cashless/i).length).toBeGreaterThanOrEqual(1);
   fireEvent.click(screen.getByRole('button', { name: /Claim ₹0 Cashless Cover \(PM-JAY\)/i }));
 
   const cashlessBadges = await screen.findAllByText(/₹0/i);

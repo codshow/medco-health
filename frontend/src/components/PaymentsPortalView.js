@@ -287,7 +287,7 @@ export default function PaymentsPortalView({
   const [appliedPromo, setAppliedPromo] = useState(null);
   const [gatewayModalOpen, setGatewayModalOpen] = useState(false);
 
-  // Interactive Gateway Inputs (Krishi-Sarthi / Razorpay style)
+  // Interactive Gateway Inputs (MedCo Checkout)
   const [upiId, setUpiId] = useState('patient@okaxis');
   const [upiApp, setUpiApp] = useState('Google Pay');
   const [cardNumber, setCardNumber] = useState('4242 4242 4242 4242');
@@ -422,19 +422,20 @@ export default function PaymentsPortalView({
     <div className="medco-section-wrap">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '14px', marginBottom: '20px' }}>
         <div>
-          <h1 style={{ fontSize: '26px', fontWeight: 800, color: 'var(--text-heading)', margin: '0 0 4px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <CreditCardIcon size={22} /> MedCo Payment Portal &amp; Billing
+          <h1 style={{ fontSize: '26px', fontWeight: 800, color: 'var(--text-heading)', margin: '0 0 4px 0', display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+            <span style={{ flexShrink: 0, marginTop: '4px', display: 'inline-flex' }}><CreditCardIcon size={22} /></span>
+            <span>MedCo Payment Portal &amp; Billing</span>
           </h1>
           <p style={{ color: 'var(--text-muted)', fontSize: '13.5px', margin: 0 }}>
-            Krishi-Sarthi-grade Razorpay checkout, promo credits, HMAC-SHA256 verification, and automatic dual email delivery to you &amp; {OWNER_ADMIN_EMAIL}.
+            Secure Razorpay-style checkout, promo credits, Ayushman Bharat PM-JAY cashless claims, and downloadable HMAC-verified PDF receipts.
           </p>
         </div>
         <span className="medco-status-chip online">
-          <LockIcon size={12} /> 256-Bit Encrypted &amp; Dual Email Active
+          <LockIcon size={12} /> 256-Bit Encrypted &amp; HMAC Verified
         </span>
       </div>
 
-      {/* Latest Order Confirmed Banner (Krishi-Sarthi Order Confirmation Style) */}
+      {/* Latest Order Confirmed Banner */}
       {recentConfirmed && (
         <div
           className="medco-surface tabular-nums"
@@ -687,7 +688,7 @@ export default function PaymentsPortalView({
         </div>
       </div>
 
-      {/* Krishi-Sarthi / Razorpay-Style Interactive Payment Gateway Modal */}
+      {/* MedCo Secure Interactive Payment Gateway Modal */}
       {gatewayModalOpen && (
         <div
           className="medco-auth-backdrop"

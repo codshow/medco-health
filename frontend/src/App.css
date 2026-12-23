@@ -944,7 +944,7 @@ h1, h2, h3, .medco-title, .medco-logo-box {
   color: var(--text-secondary);
 }
 
-/* Split Two-Column Auth Modal (Krishi-Sarthi Signature Flow) */
+/* Split Two-Column Auth Modal */
 .medco-auth-backdrop {
   position: fixed;
   inset: 0;

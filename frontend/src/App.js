@@ -132,7 +132,7 @@ function App() {
     }, 4200);
   }, []);
 
-  // Auth Modal State (Krishi-Sarthi Split Two-Column Onboarding Flow)
+  // Auth Modal State (Split Two-Column Onboarding Flow)
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [selectedRole, setSelectedRole] = useState('patient');
   const [authRolePicked, setAuthRolePicked] = useState(false);
@@ -2022,7 +2022,7 @@ function App() {
     (sessionIdentifier && sessionIdentifier.toLowerCase() === OWNER_ADMIN_EMAIL)
   );
 
-  // Guard /admin route & clear stale non-owner admin state (matches Krishi-Sarthi behavior)
+  // Guard /admin route & clear stale non-owner admin state
   useEffect(() => {
     if (adminAuth?.email && adminAuth.email.toLowerCase() !== OWNER_ADMIN_EMAIL) {
       setAdminAuth(null);
