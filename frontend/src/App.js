@@ -3176,6 +3176,7 @@ function App() {
           onReportUpload={handleReportUpload}
           onBookDepartment={(dept) => openAppointmentModal(dept)}
           onToast={addToast}
+          apiBase={API_BASE}
         />
       )}
 

@@ -1571,6 +1571,43 @@ async function createApp({ dbFile } = {}) {
     return res.json({ success: true, translations: batch });
   });
 
+  // Cross-browser Voice Dictation Transcription (Groq Whisper fallback for Brave/Safari/Firefox)
+  app.post('/api/transcribe', generalLimiter, async (req, res) => {
+    const { audioBase64, mimeType = 'audio/webm' } = req.body || {};
+    if (!audioBase64 || typeof audioBase64 !== 'string') {
+      return res.status(400).json({ success: false, error: 'Audio recording payload is required.' });
+    }
+    if (!groq) {
+      return res.status(503).json({ success: false, error: 'Voice transcription service not configured (missing GROQ_API_KEY).' });
+    }
+    try {
+      const cleanBase64 = audioBase64.includes(',') ? audioBase64.split(',')[1] : audioBase64;
+      const audioBuffer = Buffer.from(cleanBase64, 'base64');
+      if (!audioBuffer.length || audioBuffer.length < 200) {
+        return res.status(400).json({ success: false, error: 'Recorded audio is empty. Please speak clearly into the mic.' });
+      }
+      const normalizedMime = String(mimeType || 'audio/webm').split(';')[0].trim().toLowerCase();
+      const extMap = {
+        'audio/mp4': 'mp4',
+        'audio/m4a': 'm4a',
+        'audio/ogg': 'ogg',
+        'audio/wav': 'wav',
+        'audio/mpeg': 'mp3',
+        'audio/webm': 'webm'
+      };
+      const ext = extMap[normalizedMime] || 'webm';
+      const uploadFile = await Groq.toFile(audioBuffer, `symptom-voice.${ext}`, { type: normalizedMime || 'audio/webm' });
+      const transcription = await groq.audio.transcriptions.create({
+        file: uploadFile,
+        model: 'whisper-large-v3-turbo',
+        prompt: 'Patient describing medical symptoms in English or Hinglish such as sar dard, pet mein dard, acidity, bukhar, headache, eye irritation.'
+      });
+      return res.json({ success: true, text: String(transcription?.text || '').trim() });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err?.message || 'Could not transcribe voice input.' });
+    }
+  });
+
   return { app, db, sseClients };
 }
 

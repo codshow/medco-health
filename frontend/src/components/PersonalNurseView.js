@@ -25,12 +25,18 @@ export default function PersonalNurseView({
   onClearChat,
   onReportUpload,
   onBookDepartment,
-  onToast
+  onToast,
+  apiBase = 'http://localhost:5001'
 }) {
   const hasTelemetry = watchStatus.connected || watchStatus.disconnectedNotice || watchStatus.source === 'webhook';
   const vitalsAlert = hasTelemetry ? evaluateVitalsAlert(vitals) : { isAbnormal: false, reasons: [], severity: 'normal', recommendedDept: null };
   const chatEndRef = useRef(null);
-  const [listening, setListening] = useState(false);
+  const recognitionRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const mediaStreamRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const autoStopTimerRef = useRef(null);
+  const [listeningMode, setListeningMode] = useState('idle'); // 'idle' | 'speech' | 'recording' | 'transcribing'
 
   useEffect(() => {
     if (chatEndRef.current && typeof chatEndRef.current.scrollIntoView === 'function') {
@@ -38,27 +44,173 @@ export default function PersonalNurseView({
     }
   }, [aiChat, aiLoading]);
 
-  const handleVoiceInput = () => {
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      if (onToast) onToast('Voice dictation requires Chrome/Edge Speech Recognition API.', 'warning');
+  const cleanupMediaCapture = () => {
+    if (autoStopTimerRef.current) {
+      clearTimeout(autoStopTimerRef.current);
+      autoStopTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => {
+        try { t.stop(); } catch (e) { /* ignore */ }
+      });
+      mediaStreamRef.current = null;
+    }
+  };
+
+  useEffect(() => () => {
+    try { recognitionRef.current?.abort?.(); } catch (e) { /* ignore */ }
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+    } catch (e) { /* ignore */ }
+    cleanupMediaCapture();
+  }, []);
+
+  const startMediaRecorderCapture = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof window.MediaRecorder === 'undefined') {
+      if (onToast) onToast('Voice recording is not supported in this browser. Please type your symptoms.', 'warning');
       return;
     }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+      const preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+      const chosenType = preferredTypes.find((t) => window.MediaRecorder.isTypeSupported?.(t)) || '';
+      const recorder = chosenType ? new window.MediaRecorder(stream, { mimeType: chosenType }) : new window.MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        const chunks = audioChunksRef.current;
+        const mime = recorder.mimeType || chosenType || 'audio/webm';
+        cleanupMediaCapture();
+        if (!chunks.length) {
+          setListeningMode('idle');
+          if (onToast) onToast('No audio captured. Please try speaking again.', 'warning');
+          return;
+        }
+        setListeningMode('transcribing');
+        try {
+          const blob = new Blob(chunks, { type: mime });
+          const base64Data = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error('Could not read recorded audio'));
+            reader.readAsDataURL(blob);
+          });
+          const res = await fetch(`${apiBase}/api/transcribe`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ audioBase64: base64Data, mimeType: mime })
+          });
+          const data = await res.json();
+          if (res.ok && data?.success && data.text) {
+            onInputChange(data.text);
+            if (onToast) onToast('Voice transcribed cleanly!', 'success');
+          } else {
+            if (onToast) onToast(data?.error || 'Could not recognize speech. Speak clearly and retry.', 'warning');
+          }
+        } catch (err) {
+          if (onToast) onToast('Voice server unreachable right now. Please type your symptoms.', 'warning');
+        } finally {
+          setListeningMode('idle');
+        }
+      };
+
+      recorder.start();
+      setListeningMode('recording');
+      if (onToast) onToast('Recording mic... Click "Stop & Transcribe" when finished.', 'info');
+      autoStopTimerRef.current = setTimeout(() => {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+          mediaRecorderRef.current.stop();
+        }
+      }, 15000);
+    } catch (err) {
+      cleanupMediaCapture();
+      setListeningMode('idle');
+      const errName = String(err?.name || '');
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        if (onToast) onToast('Microphone permission denied. Allow mic access in browser settings or lock icon.', 'warning');
+      } else if (errName === 'NotFoundError') {
+        if (onToast) onToast('No microphone found on this device.', 'warning');
+      } else {
+        if (onToast) onToast('Could not start microphone capture. Please type your symptoms.', 'warning');
+      }
+    }
+  };
+
+  const handleVoiceInput = async () => {
+    if (listeningMode === 'transcribing') return;
+    if (listeningMode === 'recording') {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+        mediaRecorderRef.current.stop();
+      }
+      return;
+    }
+    if (listeningMode === 'speech') {
+      try { recognitionRef.current?.stop?.(); } catch (e) { /* ignore */ }
+      setListeningMode('idle');
+      return;
+    }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let isBrave = false;
+    try {
+      isBrave = Boolean(navigator.brave && (await navigator.brave.isBrave()));
+    } catch (e) {
+      isBrave = false;
+    }
+
+    // Brave blocks Google's cloud SpeechRecognition server ('network' error) — go straight to MediaRecorder + Whisper
+    if (!SpeechRec || isBrave) {
+      await startMediaRecorderCapture();
+      return;
+    }
+
     const recognition = new SpeechRec();
+    recognitionRef.current = recognition;
     recognition.lang = 'en-IN';
     recognition.interimResults = false;
-    setListening(true);
+    recognition.maxAlternatives = 1;
+    setListeningMode('speech');
+
+    let fellBack = false;
     recognition.onresult = (event) => {
-      const transcript = event.results[0][0].transcript;
-      onInputChange(transcript);
-      setListening(false);
+      const transcript = event.results?.[0]?.[0]?.transcript || '';
+      if (transcript) onInputChange(transcript);
+      setListeningMode('idle');
     };
-    recognition.onerror = () => {
-      setListening(false);
-      if (onToast) onToast('Could not capture voice input. Please type your symptoms.', 'warning');
+    recognition.onerror = (event) => {
+      const code = String(event?.error || '');
+      if (code === 'network' || code === 'service-not-allowed' || code === 'language-not-supported') {
+        fellBack = true;
+        setListeningMode('idle');
+        startMediaRecorderCapture();
+        return;
+      }
+      setListeningMode('idle');
+      if (code === 'not-allowed') {
+        if (onToast) onToast('Microphone permission denied. Click the mic icon in your address bar to allow access.', 'warning');
+      } else if (code === 'no-speech') {
+        if (onToast) onToast('No speech detected. Speak clearly closer to the mic and try again.', 'warning');
+      } else {
+        if (onToast) onToast('Could not capture voice input. Please type your symptoms.', 'warning');
+      }
     };
-    recognition.onend = () => setListening(false);
-    recognition.start();
+    recognition.onend = () => {
+      if (!fellBack) setListeningMode('idle');
+    };
+    try {
+      recognition.start();
+    } catch (e) {
+      setListeningMode('idle');
+      await startMediaRecorderCapture();
+    }
   };
 
   return (
@@ -244,11 +396,25 @@ export default function PersonalNurseView({
           <button
             type="button"
             className="medco-btn-secondary"
-            style={{ padding: '8px 12px', fontSize: '12.5px' }}
+            style={{
+              padding: '8px 12px',
+              fontSize: '12.5px',
+              ...(listeningMode === 'recording' || listeningMode === 'speech'
+                ? { background: '#fef2f2', color: '#dc2626', borderColor: '#ef4444' }
+                : {})
+            }}
             onClick={handleVoiceInput}
-            title="Dictate symptoms by voice"
+            disabled={listeningMode === 'transcribing'}
+            title="Dictate symptoms by voice (works in Brave, Chrome, Safari & Edge)"
           >
-            <MicIcon size={15} /> {listening ? 'Listening...' : 'Speak'}
+            <MicIcon size={15} />{' '}
+            {listeningMode === 'recording'
+              ? 'Stop & Transcribe'
+              : listeningMode === 'transcribing'
+              ? 'Transcribing...'
+              : listeningMode === 'speech'
+              ? 'Listening...'
+              : 'Speak'}
           </button>
           <input
             type="text"
