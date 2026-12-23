@@ -733,12 +733,12 @@ function App() {
   }, [watchStatus.simulating, watchStatus.source, watchStatus.deviceName, spikeMode, walkingSim]);
 
   const featuresList = [
-    { icon: <WatchIcon size={22} />, title: 'Vitals monitoring', desc: 'Pair BLE smartwatches (0x180D / 0x1810) or push live health webhooks to 3D pods and Lead II ECG.' },
-    { icon: <SparklesIcon size={22} />, title: 'AI health assistant', desc: 'Step-by-step bilingual Personal Nurse with allergy safety checks, smartwatch cross-check, and specialist routing.' },
-    { icon: <CalendarIcon size={22} />, title: 'Book appointments', desc: 'Reserve clinic or telehealth slots with real conflict prevention, reschedule/cancel, and .ics calendar export.' },
-    { icon: <VideoIcon size={22} />, title: 'Video consultations', desc: 'Two-way WebRTC video consultation room with live smartwatch telemetry HUD shared to the doctor.' },
-    { icon: <FileRxIcon size={22} />, title: 'Prescriptions & records', desc: 'Read-only official Rx with smartwatch snapshot, medication adherence tracking, refill alerts, and PDF export.' },
-    { icon: <ShieldIcon size={22} />, title: 'Verified doctors', desc: 'Credentialed practitioners with JWT role-based portal and live Available / Off-Duty status.' }
+    { icon: <WatchIcon size={22} />, title: 'Vitals monitoring', image: '/images/feature-vitals.jpg', imagePos: 'center center', desc: 'Pair BLE smartwatches (0x180D / 0x1810) or push live health webhooks to 3D pods and Lead II ECG.' },
+    { icon: <SparklesIcon size={22} />, title: 'AI health assistant', image: '/images/feature-ai-nurse.jpg', imagePos: 'center center', desc: 'Step-by-step bilingual Personal Nurse with allergy safety checks, smartwatch cross-check, and specialist routing.' },
+    { icon: <CalendarIcon size={22} />, title: 'Book appointments', image: '/images/feature-appointments.jpg', imagePos: 'center 22%', desc: 'Reserve clinic or telehealth slots with real conflict prevention, reschedule/cancel, and .ics calendar export.' },
+    { icon: <VideoIcon size={22} />, title: 'Video consultations', image: '/images/feature-video-consult.jpg', imagePos: 'center 25%', desc: 'Two-way WebRTC video consultation room with live smartwatch telemetry HUD shared to the doctor.' },
+    { icon: <FileRxIcon size={22} />, title: 'Prescriptions & records', image: '/images/feature-prescriptions.jpg', imagePos: 'center center', desc: 'Read-only official Rx with smartwatch snapshot, medication adherence tracking, refill alerts, and PDF export.' },
+    { icon: <ShieldIcon size={22} />, title: 'Verified doctors', image: '/images/feature-doctors.jpg', imagePos: 'center 18%', desc: 'Credentialed practitioners with JWT role-based portal and live Available / Off-Duty status.' }
   ];
 
   const specialtiesList = [
@@ -2953,9 +2953,22 @@ function App() {
                 style={{ cursor: 'pointer' }}
                 onClick={() => handleFeatureClick(feature.title)}
               >
-                <div className="medco-card-icon">{feature.icon}</div>
-                <div className="medco-card-title">{feature.title}</div>
-                <div className="medco-card-desc">{feature.desc}</div>
+                {feature.image && (
+                  <div
+                    className="medco-card-bg"
+                    style={{
+                      backgroundImage: `url(${feature.image})`,
+                      backgroundPosition: feature.imagePos || 'center center'
+                    }}
+                    aria-hidden="true"
+                  />
+                )}
+                <div className="medco-card-overlay" aria-hidden="true" />
+                <div className="medco-card-content">
+                  <div className="medco-card-icon">{feature.icon}</div>
+                  <div className="medco-card-title">{feature.title}</div>
+                  <div className="medco-card-desc">{feature.desc}</div>
+                </div>
               </div>
             ))}
           </section>
