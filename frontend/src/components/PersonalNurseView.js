@@ -240,11 +240,11 @@ export default function PersonalNurseView({
           </label>
         </div>
 
-        <form onSubmit={onSubmit} style={{ padding: '12px 18px', borderTop: '1px solid var(--border-color)', display: 'flex', gap: '10px', background: 'var(--bg-card)' }}>
+        <form onSubmit={onSubmit} style={{ padding: '12px 14px', borderTop: '1px solid var(--border-color)', display: 'flex', flexWrap: 'wrap', gap: '8px', background: 'var(--bg-card)' }}>
           <button
             type="button"
             className="medco-btn-secondary"
-            style={{ padding: '0 13px', fontSize: '12.5px' }}
+            style={{ padding: '8px 12px', fontSize: '12.5px' }}
             onClick={handleVoiceInput}
             title="Dictate symptoms by voice"
           >
@@ -253,11 +253,12 @@ export default function PersonalNurseView({
           <input
             type="text"
             className="medco-input"
+            style={{ flex: '1 1 180px', minWidth: 0 }}
             placeholder="Describe symptoms in English or Hinglish (e.g., sar mein dard hai, eye irritation)..."
             value={aiInput}
             onChange={(e) => onInputChange(e.target.value)}
           />
-          <button type="submit" className="medco-btn-primary" style={{ padding: '0 20px' }} disabled={aiLoading}>
+          <button type="submit" className="medco-btn-primary" style={{ padding: '9px 18px' }} disabled={aiLoading}>
             Send
           </button>
         </form>

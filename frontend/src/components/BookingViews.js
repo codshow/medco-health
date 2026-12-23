@@ -80,7 +80,7 @@ export function VideoConsultView({ specialtiesList, onConsult }) {
   return (
     <div style={{ flex: 1 }}>
       <section style={{ background: 'var(--bg-card)', padding: '44px 24px', borderBottom: '1px solid var(--border-color)' }}>
-        <div style={{ maxWidth: '1240px', margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '36px', alignItems: 'center' }}>
+        <div style={{ maxWidth: '1240px', margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '36px', alignItems: 'center' }}>
           <div>
             <div className="medco-eyebrow">
               <VideoIcon size={14} /> Encrypted P2P WebRTC Telehealth

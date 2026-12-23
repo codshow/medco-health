@@ -222,7 +222,7 @@ export default function AdminPortalView({
       </div>
 
       {activeTab === 'emails' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px', alignItems: 'start' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: '20px', alignItems: 'start' }}>
           <div className="medco-surface" style={{ padding: '20px' }}>
             <h2 style={{ fontSize: '16px', fontWeight: 800, margin: '0 0 12px 0', color: 'var(--text-heading)', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <MailIcon size={17} /> Send Update Email to Users

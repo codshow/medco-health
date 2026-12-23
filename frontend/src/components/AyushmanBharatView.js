@@ -120,7 +120,7 @@ export default function AyushmanBharatView({
       </div>
 
       {/* Interactive ABHA & PM-JAY Verification + Digital Card Preview */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '22px', alignItems: 'start' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: '22px', alignItems: 'start' }}>
         <div className="medco-surface" style={{ padding: '24px' }}>
           <h2 style={{ margin: '0 0 12px 0', fontSize: '18px', fontWeight: 800, color: 'var(--text-heading)', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <ShieldIcon size={18} /> Verify &amp; Link ABHA / PM-JAY Card

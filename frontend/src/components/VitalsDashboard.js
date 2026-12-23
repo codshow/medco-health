@@ -497,7 +497,7 @@ export default function VitalsDashboard({
           )}
         </div>
         {hasTelemetry ? (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '10px', alignItems: 'end' }}>
+          <div className="medco-7day-grid">
             {sevenDay.series.map((d) => {
               const pct = Math.min(100, Math.round((d.systolic / 170) * 100));
               return (

@@ -53,16 +53,19 @@
   box-sizing: border-box;
 }
 
+html,
 body {
   margin: 0;
   background-color: var(--bg-page);
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
 }
 
 .medco-container {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   color: var(--text-primary);
   background-color: var(--bg-page);
+  overflow-x: clip;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -790,6 +793,19 @@ h1, h2, h3, .medco-title, .medco-logo-box {
   padding: 32px 24px 56px 24px;
   width: 100%;
   flex: 1;
+}
+
+.medco-form-2col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.medco-7day-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 10px;
+  align-items: end;
 }
 
 .medco-surface {
@@ -1591,5 +1607,117 @@ h1, h2, h3, .medco-title, .medco-logo-box {
   }
   .medco-nav-links.open {
     display: flex;
+  }
+}
+
+/* Mobile & Narrow Phone Compatibility (<= 680px & <= 480px) */
+@media (max-width: 680px) {
+  .medco-nav-content {
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .medco-btn-group {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .medco-notif-popover,
+  .medco-user-menu {
+    max-width: calc(100vw - 24px);
+    left: auto;
+    right: 0;
+  }
+  .medco-scheme-ribbon-inner {
+    padding: 8px 12px;
+    font-size: 11.5px;
+    gap: 6px;
+  }
+  .medco-hero {
+    padding: 20px 14px 28px 14px;
+    gap: 22px;
+  }
+  .medco-title {
+    font-size: clamp(28px, 7.5vw, 36px);
+  }
+  .medco-desc {
+    font-size: 14.5px;
+  }
+  .medco-hero-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .medco-hero-actions .medco-btn-primary,
+  .medco-hero-actions .medco-btn-secondary {
+    width: 100%;
+    justify-content: center;
+  }
+  .medco-telemetry-console {
+    padding: 16px;
+    border-radius: 16px;
+  }
+  .medco-features-grid {
+    padding: 0 14px 24px 14px;
+    gap: 12px;
+  }
+  .medco-ayushman-section {
+    padding: 0 14px;
+    margin-bottom: 32px;
+  }
+  .medco-ayushman-spotlight {
+    padding: 14px;
+    gap: 16px;
+  }
+  .medco-section-wrap {
+    padding: 20px 14px 40px 14px;
+  }
+  .medco-form-2col {
+    grid-template-columns: 1fr;
+  }
+  .medco-7day-grid {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+  .medco-modal-overlay {
+    padding: 10px;
+    align-items: flex-start;
+  }
+  .medco-modal-box {
+    padding: 16px;
+    margin: auto 0;
+  }
+  .medco-toast-stack {
+    right: 12px;
+    left: 12px;
+    bottom: 12px;
+    width: auto;
+    max-width: none;
+  }
+  .medco-consent-banner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 14px;
+  }
+  .medco-footer {
+    padding: 16px 14px;
+  }
+  .medco-footer-links {
+    gap: 10px 14px;
+  }
+}
+
+@media (max-width: 480px) {
+  .medco-theme-label {
+    display: none;
+  }
+  .medco-console-grid {
+    grid-template-columns: 1fr;
+  }
+  .medco-user-pill-btn span {
+    max-width: 78px;
+  }
+  .medco-7day-grid {
+    grid-template-columns: repeat(2, 1fr);
   }
 }

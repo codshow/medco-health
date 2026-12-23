@@ -398,7 +398,7 @@ export default function DoctorPortalView({
           <div style={{ fontWeight: 700, fontSize: '14.5px', marginBottom: '12px', color: 'var(--text-heading)' }}>
             Scheduled Appointments Queue ({appointments.length})
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '12px' }}>
             {appointments.slice(0, 6).map((appt) => (
               <div key={appt.id} className="tabular-nums" style={{ padding: '12px', borderRadius: '10px', background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', fontSize: '13px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: '6px', marginBottom: '4px' }}>
@@ -537,7 +537,7 @@ export default function DoctorPortalView({
                       onChange={(e) => handleMedChange(idx, 'name', e.target.value)}
                       required
                     />
-                    <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '8px' }}>
+                    <div className="medco-form-2col">
                       <input
                         className="medco-input"
                         placeholder="Dosage schedule"

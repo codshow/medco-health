@@ -2365,7 +2365,7 @@ function App() {
               aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
             >
               {theme === 'light' ? <MoonIcon size={14} /> : <SunIcon size={14} />}
-              <span>{theme === 'light' ? 'Dark' : 'Light'}</span>
+              <span className="medco-theme-label">{theme === 'light' ? 'Dark' : 'Light'}</span>
             </button>
 
             {userSession ? (
@@ -2959,7 +2959,7 @@ function App() {
             />
             {appointmentNameError && <div style={{ color: '#ef4444', fontSize: '11px', marginBottom: '8px' }}>Invalid detail, letters only</div>}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', margin: '8px 0 12px' }}>
+            <div className="medco-form-2col" style={{ margin: '8px 0 12px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Age *</label>
                 <input type="number" className="medco-input" placeholder="Years" min="1" max="120" value={appointmentForm.age} onChange={(e) => setAppointmentForm({ ...appointmentForm, age: e.target.value })} required />
@@ -3065,7 +3065,7 @@ function App() {
             />
             {docNameError && <div style={{ color: '#ef4444', fontSize: '11px', marginBottom: '8px' }}>Invalid detail, letters only</div>}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', margin: '8px 0 12px' }}>
+            <div className="medco-form-2col" style={{ margin: '8px 0 12px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Age *</label>
                 <input type="number" className="medco-input" placeholder="Years" min="1" max="120" value={newPatient.age} onChange={(e) => setNewPatient({ ...newPatient, age: e.target.value })} required />
@@ -3122,7 +3122,7 @@ function App() {
             />
             {nameError && <div style={{ color: '#ef4444', fontSize: '11px', marginBottom: '8px' }}>Invalid detail, letters only</div>}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', margin: '8px 0 12px' }}>
+            <div className="medco-form-2col" style={{ margin: '8px 0 12px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Age *</label>
                 <input type="number" className="medco-input" placeholder="Years" min="1" max="120" value={consultForm.age} onChange={(e) => setConsultForm({ ...consultForm, age: e.target.value })} required />

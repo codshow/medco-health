@@ -490,7 +490,7 @@ export default function PaymentsPortalView({
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: '22px', alignItems: 'start' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 330px), 1fr))', gap: '22px', alignItems: 'start' }}>
         {/* Left: Checkout Order & Promo Builder */}
         <div className="medco-surface" style={{ padding: '24px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
@@ -536,7 +536,7 @@ export default function PaymentsPortalView({
           )}
 
           <form onSubmit={handleOpenGateway} style={{ display: 'grid', gap: '12px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div className="medco-form-2col">
               <div>
                 <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, marginBottom: '4px' }}>Patient / Payer Name</label>
                 <input
@@ -822,7 +822,7 @@ export default function PaymentsPortalView({
                       <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, marginBottom: '4px' }}>Card Number</label>
                       <input className="medco-input tabular-nums" value={cardNumber} onChange={(e) => setCardNumber(e.target.value)} placeholder="4242 4242 4242 4242" />
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    <div className="medco-form-2col">
                       <div>
                         <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, marginBottom: '4px' }}>Expiry (MM/YY)</label>
                         <input className="medco-input tabular-nums" value={cardExpiry} onChange={(e) => setCardExpiry(e.target.value)} placeholder="08/29" />
@@ -881,7 +881,7 @@ export default function PaymentsPortalView({
                         placeholder="e.g. PMJAY-WB-2026-8419"
                       />
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <div className="medco-form-2col">
                       <div>
                         <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, marginBottom: '4px' }}>14-Digit ABHA Number (Optional)</label>
                         <input
