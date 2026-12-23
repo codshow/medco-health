@@ -86,7 +86,8 @@ export default function AuthModal({
   onVerifyOtp,
   onPasswordSignIn,
   onRegister,
-  onFillDemo
+  onFillDemo,
+  pendingFeatureLabel = null
 }) {
   useEffect(() => {
     if (!open) return undefined;
@@ -176,6 +177,26 @@ export default function AuthModal({
         {/* Right Interactive Workspace */}
         <div className="medco-auth-main">
           <div className="medco-auth-main-body">
+            {pendingFeatureLabel && (
+              <div
+                role="status"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 12px',
+                  marginBottom: '12px',
+                  borderRadius: '9999px',
+                  background: '#ecfdf5',
+                  border: '1px solid #99f6e4',
+                  color: '#0f766e',
+                  fontSize: '12px',
+                  fontWeight: 700
+                }}
+              >
+                <LockIcon size={13} /> Sign in required to access {pendingFeatureLabel}
+              </div>
+            )}
             <div className="medco-auth-header">
               <div className="medco-auth-step-label">
                 {showRoleChooser

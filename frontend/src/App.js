@@ -69,6 +69,19 @@ import { MEDCO_LANGUAGES, useDomAutoTranslate } from './utils/autoTranslate';
 const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:5001';
 const GOOGLE_CLIENT_ID = process.env.REACT_APP_GOOGLE_CLIENT_ID || '1002923845129-o38ndtr4ftabi2m5j1s6tajubho2vh3b.apps.googleusercontent.com';
 
+const PROTECTED_FEATURE_LABELS = {
+  vitals: '3D Vitals & Smartwatch Sync',
+  'ai-assistant': 'Personal Nurse AI',
+  'book-appointment': 'Appointment Booking',
+  payments: 'Billing & Payment Portal',
+  payment: 'Payment Checkout',
+  confirmation: 'Booking Confirmation',
+  prescriptions: 'My Records & Prescriptions',
+  ayushman: 'Ayushman Bharat PM-JAY Portal',
+  'video-consult': 'WebRTC Video Consultations',
+  'verified-doctors': 'Verified Doctors Directory'
+};
+
 function usePersistedState(key, defaultValue) {
   const [state, setState] = useState(() => {
     try {
@@ -193,6 +206,24 @@ function App() {
   const [greeting, setGreeting] = useState('');
   const [doctorAuth, setDoctorAuth] = usePersistedState('medco_doctor_auth', null);
   const [adminAuth, setAdminAuth] = usePersistedState('medco_admin_auth', null);
+  const isAuthenticated = Boolean(userSession || doctorAuth || adminAuth);
+  const [pendingAuthTarget, setPendingAuthTarget] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('medco_pending_auth_target');
+      return saved ? JSON.parse(saved) : null;
+    } catch (e) {
+      return null;
+    }
+  });
+  const setAndPersistPendingTarget = useCallback((target) => {
+    setPendingAuthTarget(target || null);
+    try {
+      if (target) sessionStorage.setItem('medco_pending_auth_target', JSON.stringify(target));
+      else sessionStorage.removeItem('medco_pending_auth_target');
+    } catch (e) {
+      // Ignore storage errors
+    }
+  }, []);
   const [adminOverview, setAdminOverview] = useState(null);
   const [adminLoading, setAdminLoading] = useState(false);
   const [payments, setPayments] = usePersistedState('medco_payments', []);
@@ -749,7 +780,32 @@ function App() {
     return found ? found.price : 399;
   };
 
-  const navigateTo = (view) => {
+  const openAuthModal = useCallback((initialMethod = 'email', rolePreset = null) => {
+    setLoginError('');
+    setIsFirstTimeNotice(false);
+    setOtpSent(false);
+    setOtpCode('');
+    setDevOtpHint('');
+    setAuthPassword('');
+    setAuthMethod(initialMethod);
+    if (rolePreset) {
+      setSelectedRole(rolePreset);
+      setAuthRolePicked(true);
+    } else {
+      setSelectedRole('patient');
+      setAuthRolePicked(false);
+    }
+    setAuthModalOpen(true);
+  }, []);
+
+  const navigateTo = (view, { bypassAuthCheck = false } = {}) => {
+    if (!bypassAuthCheck && !isAuthenticated && PROTECTED_FEATURE_LABELS[view]) {
+      setMobileNavOpen(false);
+      setAndPersistPendingTarget({ view });
+      addToast(`Please sign in first to access ${PROTECTED_FEATURE_LABELS[view]}.`, 'warning');
+      openAuthModal('email');
+      return;
+    }
     setCurrentView(view);
     setMobileNavOpen(false);
     pushViewHistory(view);
@@ -925,6 +981,12 @@ function App() {
 
   // Booking & Appointment Lifecycle Actions
   const openConsultModal = (specialityName = 'General Physician') => {
+    if (!isAuthenticated) {
+      setAndPersistPendingTarget({ view: 'video-consult' });
+      addToast('Please sign in first to launch a video consultation.', 'warning');
+      openAuthModal('email');
+      return;
+    }
     setConsultForm((prev) => ({
       ...prev,
       speciality: normalizeDepartment(specialityName),
@@ -935,6 +997,12 @@ function App() {
   };
 
   const openAppointmentModal = (specialityName = 'General Physician', doctorName = null) => {
+    if (!isAuthenticated) {
+      setAndPersistPendingTarget({ view: 'book-appointment' });
+      addToast('Please sign in first to book an appointment.', 'warning');
+      openAuthModal('email');
+      return;
+    }
     const normalized = normalizeDepartment(specialityName);
     const availableInDept = doctorsList.find((d) => d.spec === normalized && d.available);
     const fallbackAvailable = doctorsList.find((d) => d.available) || doctorsList[0];
@@ -1740,24 +1808,6 @@ function App() {
     setAddPatientModal(true);
   };
 
-  const openAuthModal = (initialMethod = 'email', rolePreset = null) => {
-    setLoginError('');
-    setIsFirstTimeNotice(false);
-    setOtpSent(false);
-    setOtpCode('');
-    setDevOtpHint('');
-    setAuthPassword('');
-    setAuthMethod(initialMethod);
-    if (rolePreset) {
-      setSelectedRole(rolePreset);
-      setAuthRolePicked(true);
-    } else {
-      setSelectedRole('patient');
-      setAuthRolePicked(false);
-    }
-    setAuthModalOpen(true);
-  };
-
   const applyAuthenticatedUser = (userObj, token, welcomeMsg, isNewUser = false) => {
     const cleanEmail = String(userObj?.identifier || '').trim().toLowerCase();
     const isOwner = cleanEmail === OWNER_ADMIN_EMAIL;
@@ -1772,6 +1822,8 @@ function App() {
       provider: userObj?.provider || null,
       token: token || null
     };
+    const queuedTarget = pendingAuthTarget;
+    setAndPersistPendingTarget(null);
     setUserSession(authenticatedUser);
     if (resolvedRole === 'doctor') {
       setDoctorAuth({
@@ -1780,7 +1832,7 @@ function App() {
         regId: userObj?.regId || 'NMC-IND-48291',
         token: token || null
       });
-      navigateTo('doctor-portal');
+      navigateTo('doctor-portal', { bypassAuthCheck: true });
     } else if (isOwner) {
       setAdminAuth({
         id: authenticatedUser.id,
@@ -1789,7 +1841,12 @@ function App() {
         role: 'admin',
         token: token || null
       });
-      navigateTo('admin');
+      navigateTo('admin', { bypassAuthCheck: true });
+    } else if (queuedTarget?.view) {
+      if (queuedTarget.paymentMethod) {
+        setPaymentMethod(queuedTarget.paymentMethod);
+      }
+      navigateTo(queuedTarget.view, { bypassAuthCheck: true });
     }
     addToast(welcomeMsg || `Signed in as ${authenticatedUser.name}.`, 'success');
     setAuthModalOpen(false);
@@ -2221,8 +2278,16 @@ function App() {
     (sessionIdentifier && sessionIdentifier.toLowerCase() === OWNER_ADMIN_EMAIL)
   );
 
-  // Guard /admin route & clear stale non-owner admin state
+  // Guard protected clinical views & /admin route for unauthenticated / non-owner sessions
   useEffect(() => {
+    if (!isAuthenticated && PROTECTED_FEATURE_LABELS[currentView]) {
+      const blockedView = currentView;
+      setAndPersistPendingTarget({ view: blockedView });
+      setCurrentView('home');
+      pushViewHistory('home');
+      addToast(`Please sign in first to access ${PROTECTED_FEATURE_LABELS[blockedView]}.`, 'warning');
+      openAuthModal('email');
+    }
     if (adminAuth?.email && adminAuth.email.toLowerCase() !== OWNER_ADMIN_EMAIL) {
       setAdminAuth(null);
     }
@@ -2230,7 +2295,7 @@ function App() {
       setCurrentView('home');
       pushViewHistory('home');
     }
-  }, [currentView, isOwnerAdmin, adminAuth?.email, setAdminAuth]);
+  }, [currentView, isAuthenticated, isOwnerAdmin, adminAuth?.email, setAdminAuth, setAndPersistPendingTarget, addToast, openAuthModal]);
 
   // Hidden #admin-portal hash or Ctrl/Cmd+Shift+A shortcut for Owner Admin sign-in
   useEffect(() => {
@@ -2457,6 +2522,9 @@ function App() {
     }
     setAdminAuth(null);
     setUserSession(null);
+    setAndPersistPendingTarget(null);
+    setCurrentView('home');
+    pushViewHistory('home');
     addToast('Logged out cleanly.', 'warning');
   };
 
@@ -2734,7 +2802,7 @@ function App() {
         </div>
       </header>
 
-      {currentView === 'home' && (
+      {(currentView === 'home' || (!isAuthenticated && PROTECTED_FEATURE_LABELS[currentView])) && (
         <>
           {/* Slim Native Ayushman Bharat Top Announcement Ribbon (keeps Hero 100% above fold) */}
           <div className="medco-scheme-ribbon">
@@ -2759,6 +2827,12 @@ function App() {
                   className="medco-ribbon-cta"
                   onClick={() => {
                     setPaymentMethod('pmjay');
+                    if (!isAuthenticated) {
+                      setAndPersistPendingTarget({ view: 'payments', paymentMethod: 'pmjay' });
+                      addToast('Please sign in first to claim ₹0 cashless via Ayushman Bharat.', 'warning');
+                      openAuthModal('email');
+                      return;
+                    }
                     navigateTo('payments');
                   }}
                 >
@@ -2933,6 +3007,12 @@ function App() {
                     className="medco-btn-primary"
                     onClick={() => {
                       setPaymentMethod('pmjay');
+                      if (!isAuthenticated) {
+                        setAndPersistPendingTarget({ view: 'payments', paymentMethod: 'pmjay' });
+                        addToast('Please sign in first to claim ₹0 cashless via Ayushman Bharat.', 'warning');
+                        openAuthModal('email');
+                        return;
+                      }
                       navigateTo('payments');
                     }}
                   >
@@ -3029,7 +3109,7 @@ function App() {
         </>
       )}
 
-      {currentView === 'vitals' && (
+      {currentView === 'vitals' && isAuthenticated && (
         <VitalsDashboard
           vitals={vitals}
           vitalsHistory={vitalsHistory}
@@ -3063,7 +3143,7 @@ function App() {
         />
       )}
 
-      {currentView === 'ai-assistant' && (
+      {currentView === 'ai-assistant' && isAuthenticated && (
         <PersonalNurseView
           vitals={vitals}
           watchStatus={watchStatus}
@@ -3086,7 +3166,7 @@ function App() {
         />
       )}
 
-      {currentView === 'prescriptions' && (
+      {currentView === 'prescriptions' && isAuthenticated && (
         <RecordsRxView
           prescriptions={prescriptions}
           appointments={appointments}
@@ -3105,7 +3185,7 @@ function App() {
         />
       )}
 
-      {currentView === 'verified-doctors' && (
+      {currentView === 'verified-doctors' && isAuthenticated && (
         <VerifiedDoctorsView
           doctorsList={doctorsList}
           onBookSlot={openAppointmentModal}
@@ -3113,14 +3193,14 @@ function App() {
         />
       )}
 
-      {currentView === 'video-consult' && (
+      {currentView === 'video-consult' && isAuthenticated && (
         <VideoConsultView
           specialtiesList={specialtiesList}
           onConsult={openConsultModal}
         />
       )}
 
-      {currentView === 'book-appointment' && (
+      {currentView === 'book-appointment' && isAuthenticated && (
         <BookAppointmentView
           specialtiesList={specialtiesList}
           healthConcernsList={healthConcernsList}
@@ -3129,7 +3209,7 @@ function App() {
         />
       )}
 
-      {currentView === 'ayushman' && (
+      {currentView === 'ayushman' && isAuthenticated && (
         <AyushmanBharatView
           profile={profile}
           onSaveProfile={handleSaveProfile}
@@ -3142,7 +3222,7 @@ function App() {
         />
       )}
 
-      {(currentView === 'payment' || currentView === 'payments') && (
+      {(currentView === 'payment' || currentView === 'payments') && isAuthenticated && (
         <PaymentsPortalView
           currentBooking={currentView === 'payment' ? currentBooking : null}
           payments={payments}
@@ -3198,7 +3278,7 @@ function App() {
         />
       )}
 
-      {currentView === 'confirmation' && (
+      {currentView === 'confirmation' && isAuthenticated && (
         <ConfirmationView
           currentBooking={currentBooking}
           onNavigate={navigateTo}
@@ -3512,7 +3592,11 @@ function App() {
 
       <AuthModal
         open={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setAndPersistPendingTarget(null);
+        }}
+        pendingFeatureLabel={pendingAuthTarget?.view ? PROTECTED_FEATURE_LABELS[pendingAuthTarget.view] : null}
         selectedRole={selectedRole}
         setSelectedRole={setSelectedRole}
         authRolePicked={authRolePicked}

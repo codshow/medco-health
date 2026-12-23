@@ -18,6 +18,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   window.history.pushState({}, '', '/');
   global.fetch = jest.fn((url) => {
     if (String(url).includes('/api/doctor/login')) {
@@ -53,10 +54,20 @@ test('renders MedCo home hero, navigation views, language switcher, and toggles 
   expect(screen.getByRole('button', { name: /Light/i })).toBeInTheDocument();
 });
 
-test('navigates to 3D Live Vitals Dashboard, starts disconnected by default, updates URL path, and closes SOS modal on Escape', () => {
+function completeDemoPatientLoginViaModal() {
+  fireEvent.click(screen.getByRole('button', { name: /^Patient/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Fill Demo Patient Credentials/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Sign In →/i }));
+}
+
+test('requires login before opening any feature and redirects straight into Vitals & Watch after sign-in', async () => {
   render(<App />);
   fireEvent.click(screen.getByRole('button', { name: /Vitals & Watch/i }));
-  expect(screen.getByText(/3D Live Smartwatch Vitals Dashboard/i)).toBeInTheDocument();
+  expect(screen.getByText(/Sign in required to access 3D Vitals & Smartwatch Sync/i)).toBeInTheDocument();
+  expect(screen.queryByText(/3D Live Smartwatch Vitals Dashboard/i)).not.toBeInTheDocument();
+
+  completeDemoPatientLoginViaModal();
+  expect(await screen.findByText(/3D Live Smartwatch Vitals Dashboard/i)).toBeInTheDocument();
   expect(screen.getByText(/Lead II Live ECG Telemetry/i)).toBeInTheDocument();
   expect(screen.getByText(/No Wearable Paired/i)).toBeInTheDocument();
   expect(screen.getByText(/No Watch Connected/i)).toBeInTheDocument();
@@ -68,6 +79,11 @@ test('navigates to 3D Live Vitals Dashboard, starts disconnected by default, upd
 
   fireEvent.keyDown(window, { key: 'Escape' });
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
+  expect(await screen.findByRole('button', { name: 'Log in' })).toBeInTheDocument();
+  expect(screen.queryByText(/3D Live Smartwatch Vitals Dashboard/i)).not.toBeInTheDocument();
+  expect(window.location.pathname).toBe('/');
 });
 
 test('gates Doctor Portal behind credentials and authenticates demo practitioner via unified Login role chooser', async () => {
@@ -133,11 +149,14 @@ test('routes symptoms to appropriate clinical departments including Orthopedics'
   expect(orthoResult.department).toBe('Orthopedics');
 });
 
-test('Personal Nurse asks follow-up question first, then renders structured guidance and booking CTA', async () => {
+test('Personal Nurse asks follow-up question first, then renders structured guidance and booking CTA after sign-in', async () => {
   render(<App />);
   fireEvent.click(screen.getByRole('button', { name: 'Personal Nurse AI' }));
+  expect(screen.getByText(/Sign in required to access Personal Nurse AI/i)).toBeInTheDocument();
+  completeDemoPatientLoginViaModal();
 
-  fireEvent.click(screen.getByRole('button', { name: /Headache since morning/i }));
+  const headacheBtn = await screen.findByRole('button', { name: /Headache since morning/i });
+  fireEvent.click(headacheBtn);
   expect(await screen.findByText(/How long have you had this headache/i)).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: /2–3 days \(Moderate\)/i }));
@@ -251,18 +270,29 @@ test('connects split two-column patient authentication with role chooser, JWT se
 });
 
 test('opens Payment Portal and hides Admin tab from non-admin users until owner email logs in', async () => {
-  global.fetch = jest.fn((url) => {
+  global.fetch = jest.fn((url, options) => {
     const u = String(url);
     if (u.includes('/api/auth/login')) {
+      const bodyStr = String(options?.body || '');
+      const isOwner = bodyStr.includes('kumarishav1456@gmail.com');
       return Promise.resolve({
         ok: true,
         status: 200,
-        json: async () => ({
-          success: true,
-          role: 'admin',
-          user: { id: 'admin-owner', name: 'Rishav Kumar (Owner Admin)', identifier: 'kumarishav1456@gmail.com', role: 'admin' },
-          token: 'owner-admin-jwt'
-        })
+        json: async () => (
+          isOwner
+            ? {
+                success: true,
+                role: 'admin',
+                user: { id: 'admin-owner', name: 'Rishav Kumar (Owner Admin)', identifier: 'kumarishav1456@gmail.com', role: 'admin' },
+                token: 'owner-admin-jwt'
+              }
+            : {
+                success: true,
+                role: 'patient',
+                user: { id: 'pat-rahul', name: 'Rahul Sharma', identifier: 'patient@medco.in', role: 'patient' },
+                token: 'patient-jwt-token'
+              }
+        )
       });
     }
     return Promise.reject(new Error('offline'));
@@ -273,7 +303,9 @@ test('opens Payment Portal and hides Admin tab from non-admin users until owner 
   expect(screen.queryByRole('button', { name: /^Admin$/i })).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: /Billing & Pay/i }));
-  expect(screen.getByText(/MedCo Payment Portal & Billing/i)).toBeInTheDocument();
+  expect(screen.getByText(/Sign in required to access Billing & Payment Portal/i)).toBeInTheDocument();
+  completeDemoPatientLoginViaModal();
+  expect(await screen.findByText(/MedCo Payment Portal & Billing/i)).toBeInTheDocument();
   expect(screen.getByText(/Verified Invoices & Receipts/i)).toBeInTheDocument();
 
   // Promo code + interactive checkout gateway + dual email confirmation
@@ -306,8 +338,9 @@ test('opens Payment Portal and hides Admin tab from non-admin users until owner 
   expect(standaloneOutbox.some((m) => m.to === 'patient@medco.in')).toBe(true);
   expect(standaloneOutbox.some((m) => m.to === 'kumarishav1456@gmail.com')).toBe(true);
 
-  // Signing in with owner email automatically reveals & opens Admin Console
-  fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
+  // Log out patient session, then sign in with owner email to reveal & open Admin Console
+  fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Log in' }));
   fireEvent.click(screen.getByRole('button', { name: /^Patient/i }));
   fireEvent.click(screen.getByRole('button', { name: /Sign in using Password/i }));
   fireEvent.change(screen.getByLabelText(/Email Address or Phone/i), { target: { value: 'kumarishav1456@gmail.com' } });
@@ -327,9 +360,11 @@ test('supports Ayushman Bharat ABHA ID linking and PM-JAY ₹0 cashless payment 
   expect(screen.getByAltText(/Ayushman Bharat Pradhan Mantri Jan Arogya Yojana/i)).toHaveAttribute('src', '/images/ayushman-banner.jpg');
   expect(screen.getByAltText(/Ayushman Bharat PM-JAY Logo/i)).toHaveAttribute('src', '/images/ayushman-logo.png');
 
-  // Dedicated Ayushman Bharat navbar option opens Ayushman Portal & links ABHA ID
+  // Dedicated Ayushman Bharat navbar option requires sign-in, then opens Ayushman Portal & links ABHA ID
   fireEvent.click(screen.getByRole('button', { name: /^Ayushman Bharat$/i }));
-  expect(screen.getByText(/Ayushman Bharat • PM-JAY & ABHA Portal/i)).toBeInTheDocument();
+  expect(screen.getByText(/Sign in required to access Ayushman Bharat PM-JAY Portal/i)).toBeInTheDocument();
+  completeDemoPatientLoginViaModal();
+  expect(await screen.findByText(/Ayushman Bharat • PM-JAY & ABHA Portal/i)).toBeInTheDocument();
   fireEvent.change(screen.getByPlaceholderText(/91-4821-7390-1248/i), { target: { value: '91482173901248' } });
   fireEvent.change(screen.getByPlaceholderText(/yourname@abdm/i), { target: { value: 'rahul@abdm' } });
   fireEvent.change(screen.getByPlaceholderText(/PMJAY-WB-2026-8419/i), { target: { value: 'PMJAY-WB-2026-8419' } });
