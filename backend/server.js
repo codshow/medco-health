@@ -374,13 +374,15 @@ async function createApp({ dbFile } = {}) {
     const otp = String(Math.floor(100000 + Math.random() * 900000));
     otpStore.set(clean, { otp, expiresAt: Date.now() + 5 * 60 * 1000 });
 
+    let otpMailRecord = null;
     if (isEmail) {
-      dispatchEmail({
+      otpMailRecord = await dispatchEmail({
         to: clean,
         subject: `MedCo Login Verification OTP: ${otp}`,
         eventType: 'OTP_REQUEST',
         title: 'Your 6-Digit MedCo Login Code',
         preheader: 'Valid for 5 minutes',
+        otpCode: otp,
         bodyLines: [
           'Use the 6-digit one-time verification code below to sign in securely to your MedCo account.'
         ],
@@ -391,16 +393,16 @@ async function createApp({ dbFile } = {}) {
         ],
         db,
         broadcastEvent
-      }).catch(() => {});
+      }).catch(() => null);
     }
 
     const isProd = process.env.NODE_ENV === 'production';
-    const smtp = getSmtpConfig();
+    const emailDelivered = Boolean(isEmail && otpMailRecord?.status === 'sent');
     return res.json({
       success: true,
       is_new_user: !existing,
-      emailDelivered: Boolean(isEmail && smtp.configured),
-      message: isEmail && smtp.configured
+      emailDelivered,
+      message: emailDelivered
         ? `6-digit verification code sent to ${clean}.`
         : `OTP generated for ${clean}.`,
       ...(isProd ? {} : { demoOtp: otp })
@@ -886,6 +888,23 @@ async function createApp({ dbFile } = {}) {
     const formattedAbha = digits.length === 14
       ? `${digits.slice(0, 2)}-${digits.slice(2, 6)}-${digits.slice(6, 10)}-${digits.slice(10, 14)}`
       : '';
+    const finalCardId = cleanCard || (formattedAbha ? `PMJAY-${digits.slice(-6)}` : '');
+    const userTarget = isValidEmail(req.user?.identifier) ? req.user.identifier : ADMIN_EMAIL;
+    dispatchEmail({
+      to: userTarget,
+      subject: `Ayushman Bharat ABHA Linked (${formattedAbha || finalCardId})`,
+      eventType: 'AYUSHMAN_VERIFIED',
+      title: 'Ayushman Bharat PM-JAY & ABHA Verified',
+      preheader: '₹5,00,000 Annual Cashless Cover Ready',
+      bodyLines: [`Beneficiary ${beneficiaryName} linked Ayushman Bharat credentials on MedCo.`],
+      highlights: [
+        ...(formattedAbha ? [{ label: 'ABHA Number', value: formattedAbha }] : []),
+        ...(abhaAddress ? [{ label: 'ABHA Address', value: String(abhaAddress).trim().toLowerCase() }] : []),
+        ...(finalCardId ? [{ label: 'PM-JAY Card ID', value: finalCardId }] : [])
+      ],
+      db,
+      broadcastEvent
+    }).catch(() => {});
     return res.json({
       success: true,
       verified: true,
@@ -894,7 +913,7 @@ async function createApp({ dbFile } = {}) {
       beneficiaryName,
       abhaNumber: formattedAbha,
       abhaAddress: String(abhaAddress || '').trim().toLowerCase(),
-      pmjayCardId: cleanCard || (formattedAbha ? `PMJAY-${digits.slice(-6)}` : ''),
+      pmjayCardId: finalCardId,
       eligible: true,
       coverLimitInr: 500000
     });

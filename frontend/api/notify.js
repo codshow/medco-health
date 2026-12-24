@@ -23,10 +23,11 @@ function buildHtml({ title, preheader, bodyLines = [], highlights = [], otpCode 
       </tr>`
     )
     .join('');
-  const otpCard = otpCode
+  const otpHighlight = otpCode || (highlights.find((h) => /one-time|otp/i.test(String(h.label || '')))?.value);
+  const otpCard = otpHighlight
     ? `<div style="margin:18px 0;padding:18px;border-radius:12px;background:#ecfdf5;border:1.5px dashed #0f766e;text-align:center;">
          <div style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#0f766e;margin-bottom:6px;">One-Time Verification Code</div>
-         <div style="font-size:32px;font-weight:800;letter-spacing:8px;color:#020617;font-family:monospace;">${escapeHtml(otpCode)}</div>
+         <div style="font-size:32px;font-weight:800;letter-spacing:8px;color:#020617;font-family:monospace;">${escapeHtml(otpHighlight)}</div>
          <div style="font-size:11.5px;color:#475569;margin-top:6px;">Valid for 5 minutes • Never share this code with anyone</div>
        </div>`
     : '';
@@ -67,7 +68,18 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
-  const { userEmail, subject, eventType = 'UPDATE', title, summary, highlights = [], otpCode = null } = req.body || {};
+  const {
+    userEmail,
+    subject,
+    eventType = 'UPDATE',
+    title,
+    preheader = null,
+    summary,
+    bodyLines = null,
+    highlights = [],
+    otpCode = null,
+    includeOwner = true
+  } = req.body || {};
   const cleanSubject = String(subject || '').trim();
   if (!cleanSubject) {
     return res.status(400).json({ success: false, error: 'subject is required' });
@@ -82,7 +94,7 @@ module.exports = async function handler(req, res) {
   const cleanUser = String(userEmail || '').trim().toLowerCase();
   const recipients = [];
   if (isValidEmail(cleanUser)) recipients.push({ to: cleanUser, isOwnerCopy: false });
-  if (isValidEmail(OWNER_ADMIN_EMAIL) && cleanUser !== OWNER_ADMIN_EMAIL) {
+  if (includeOwner && isValidEmail(OWNER_ADMIN_EMAIL) && cleanUser !== OWNER_ADMIN_EMAIL) {
     recipients.push({ to: OWNER_ADMIN_EMAIL, isOwnerCopy: true });
   }
   if (recipients.length === 0 && isValidEmail(OWNER_ADMIN_EMAIL)) {
@@ -102,9 +114,13 @@ module.exports = async function handler(req, res) {
     host: smtpHost,
     port: smtpPort,
     secure: smtpPort === 465,
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 10000,
     auth: { user: smtpUser, pass: smtpPass }
   });
 
+  const resolvedBodyLines = Array.isArray(bodyLines) && bodyLines.length > 0 ? bodyLines : [summary || cleanSubject];
   const sent = [];
   const errors = [];
   for (const r of recipients) {
@@ -114,12 +130,12 @@ module.exports = async function handler(req, res) {
       : highlights;
     const html = buildHtml({
       title: title || cleanSubject,
-      preheader: r.isOwnerCopy ? `Admin Copy • ${eventType}` : eventType,
-      bodyLines: [summary || cleanSubject],
+      preheader: r.isOwnerCopy ? `Admin Copy • ${preheader || eventType}` : (preheader || eventType),
+      bodyLines: resolvedBodyLines,
       highlights: mailHighlights,
       otpCode
     });
-    const text = `${title || cleanSubject}\n\n${summary || cleanSubject}\n\n${mailHighlights.map((h) => `${h.label}: ${h.value}`).join('\n')}`;
+    const text = `${title || cleanSubject}\n\n${resolvedBodyLines.join('\n')}\n\n${mailHighlights.map((h) => `${h.label}: ${h.value}`).join('\n')}`;
 
     try {
       const info = await transporter.sendMail({

@@ -382,11 +382,14 @@ function App() {
       credentials: 'include',
       body: JSON.stringify(payload)
     })
-      .then((r) => {
-        if (!r.ok) throw new Error('Backend update notify failed');
+      .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+      .then(({ ok, d }) => {
+        if (!ok || d?.email?.status !== 'sent') {
+          throw new Error('Backend did not verify live SMTP delivery');
+        }
       })
       .catch(() => {
-        // Fallback to Vercel Serverless /api/notify when local Express backend is unreachable
+        // Fallback to Vercel Serverless /api/notify when local Express backend is unreachable or SMTP timed out
         fetch('/api/notify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -890,6 +893,17 @@ function App() {
       if (result.battery !== null) {
         setVitals((prev) => ({ ...prev, battery: result.battery }));
       }
+      sendDualUpdateEmail({
+        userEmail: sessionIdentifier,
+        subject: `MedCo Smartwatch Paired: ${result.deviceName}`,
+        eventType: 'WATCH_PAIRED',
+        title: 'Smartwatch Telemetry Stream Connected',
+        summary: `${result.deviceName} is now paired via BLE GATT and streaming live vitals.`,
+        highlights: [
+          { label: 'Wearable Device', value: result.deviceName },
+          { label: 'Sync Source', value: 'BLE GATT' }
+        ]
+      });
       addToast(`Paired with ${result.deviceName} via BLE GATT.`, 'success');
     } catch (err) {
       const msg = err.message || 'BLE pairing cancelled or unavailable.';
@@ -909,6 +923,17 @@ function App() {
           source: 'simulation',
           timestamp: new Date().toISOString()
         }));
+        sendDualUpdateEmail({
+          userEmail: sessionIdentifier,
+          subject: 'MedCo Smartwatch Live Telemetry Sync Started',
+          eventType: 'WATCH_SYNC_STARTED',
+          title: 'Smartwatch Monitoring Active',
+          summary: 'Live smartwatch physiological telemetry streaming started on your MedCo dashboard.',
+          highlights: [
+            { label: 'Heart Rate', value: `${vitals.heartRate || 72} bpm` },
+            { label: 'Blood Pressure', value: `${vitals.systolic || 120}/${vitals.diastolic || 78} mmHg` }
+          ]
+        });
       }
       addToast(nextSim ? 'Demo Watch Sync started.' : 'Demo Watch Sync paused.', nextSim ? 'success' : 'warning');
       return {
@@ -1577,6 +1602,17 @@ function App() {
           isEmergency: Boolean(data?.metadata?.is_emergency || localAnalysis.isEmergency)
         }
       ]);
+      sendDualUpdateEmail({
+        userEmail: sessionIdentifier,
+        subject: `MedCo Personal Nurse Triage Summary — ${backendDept || 'Clinical Guidance'}`,
+        eventType: 'AI_TRIAGE_SUMMARY',
+        title: 'AI Personal Nurse Consultation Summary',
+        summary: `Symptoms reviewed: "${combinedQuery}". Recommended department: ${backendDept || 'General Physician'}.`,
+        highlights: [
+          { label: 'Recommended Specialist', value: backendDept || 'General Physician' },
+          { label: 'Allergies Checked', value: (profile?.allergies || []).join(', ') || 'None' }
+        ]
+      });
     } catch (err) {
       setAiChat((prev) => [
         ...prev,
@@ -1591,6 +1627,17 @@ function App() {
           isEmergency: localAnalysis.isEmergency
         }
       ]);
+      sendDualUpdateEmail({
+        userEmail: sessionIdentifier,
+        subject: `MedCo Personal Nurse Triage Summary — ${localAnalysis.department}`,
+        eventType: 'AI_TRIAGE_SUMMARY',
+        title: 'AI Personal Nurse Consultation Summary',
+        summary: `Symptoms reviewed: "${combinedQuery}". Recommended department: ${localAnalysis.department}.`,
+        highlights: [
+          { label: 'Recommended Specialist', value: localAnalysis.department },
+          { label: 'Allergies Checked', value: (profile?.allergies || []).join(', ') || 'None' }
+        ]
+      });
     } finally {
       setAiLoading(false);
     }
@@ -1658,6 +1705,18 @@ function App() {
         department: dept
       }
     ]);
+    sendDualUpdateEmail({
+      userEmail: sessionIdentifier,
+      subject: `MedCo Lab Report Analyzed: ${file.name}`,
+      eventType: 'LAB_REPORT_ANALYZED',
+      title: `Lab Report Summary (${file.name})`,
+      summary,
+      highlights: [
+        { label: 'Report File', value: file.name },
+        { label: 'Recommended Specialist', value: dept },
+        { label: 'Markers Found', value: String(biomarkers.length) }
+      ]
+    });
     addToast(`Analyzed uploaded report: ${file.name}`, 'success');
   };
 
@@ -2548,6 +2607,23 @@ function App() {
     } catch (err) {
       // Ignore storage errors
     }
+    const previousUser = sessionIdentifier;
+    const isTimeout = String(toastMsg || '').toLowerCase().includes('timed out');
+    if (previousUser) {
+      sendDualUpdateEmail({
+        userEmail: previousUser,
+        subject: isTimeout ? 'MedCo Security Notice — Session Timed Out' : 'MedCo Security Notice — Signed Out',
+        eventType: isTimeout ? 'SESSION_TIMEOUT' : 'USER_LOGOUT',
+        title: isTimeout ? 'Automatic Inactivity Session Lock' : 'Signed Out of MedCo',
+        summary: isTimeout
+          ? `Your MedCo session for ${previousUser} was automatically locked after inactivity for clinical privacy.`
+          : `You signed out cleanly from ${previousUser}.`,
+        highlights: [
+          { label: 'Account', value: previousUser },
+          { label: 'Time', value: new Date().toLocaleString('en-IN') }
+        ]
+      });
+    }
     sessionWarningActiveRef.current = false;
     setSessionWarningSecsLeft(null);
     if (doctorAuth?.email && sessionIdentifier && doctorAuth.email.toLowerCase() === sessionIdentifier.toLowerCase()) {
@@ -2559,7 +2635,7 @@ function App() {
     setCurrentView('home');
     pushViewHistory('home');
     addToast(toastMsg, 'warning');
-  }, [doctorAuth?.email, sessionIdentifier, setDoctorAuth, setAdminAuth, setUserSession, setAndPersistPendingTarget, addToast]);
+  }, [doctorAuth?.email, sessionIdentifier, setDoctorAuth, setAdminAuth, setUserSession, setAndPersistPendingTarget, addToast, sendDualUpdateEmail]);
 
   const handleStaySignedIn = useCallback(async () => {
     recordUserActivity(true);

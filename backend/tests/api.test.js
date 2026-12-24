@@ -1,4 +1,5 @@
 const test = require('node:test');
+process.env.MEDCO_DISABLE_LIVE_MAIL = '1';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');

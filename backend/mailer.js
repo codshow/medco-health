@@ -1,6 +1,13 @@
 const nodemailer = require('nodemailer');
 
 const OWNER_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'kumarishav1456@gmail.com').trim().toLowerCase();
+const DEFAULT_VERCEL_RELAY = 'https://medco-health.vercel.app/api/notify';
+
+function getMailRelayUrl() {
+  if (process.env.MEDCO_DISABLE_LIVE_MAIL === '1') return '';
+  if (process.env.MAIL_RELAY_URL) return process.env.MAIL_RELAY_URL.trim();
+  return process.env.RENDER ? DEFAULT_VERCEL_RELAY : '';
+}
 
 let cachedTransporter = null;
 
@@ -15,18 +22,22 @@ function getSmtpConfig() {
   const port = Number(process.env.SMTP_PORT) || 465;
   const secure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : port === 465;
   const from = (process.env.SMTP_FROM || (user ? `MedCo Healthcare <${user}>` : 'MedCo Healthcare <noreply@medco.in>')).trim();
-  const configured = Boolean(host && user && pass);
-  return { configured, host, port, secure, user, pass, from };
+  const relayUrl = getMailRelayUrl();
+  const configured = Boolean((host && user && pass) || relayUrl);
+  return { configured, host: host || (relayUrl ? 'vercel-https-relay' : ''), port, secure, user, pass, from, relayUrl };
 }
 
 function getTransporter() {
   const cfg = getSmtpConfig();
-  if (!cfg.configured) return null;
+  if (!cfg.host || !cfg.user || !cfg.pass) return null;
   if (!cachedTransporter) {
     cachedTransporter = nodemailer.createTransport({
       host: cfg.host,
       port: cfg.port,
       secure: cfg.secure,
+      connectionTimeout: 7000,
+      greetingTimeout: 7000,
+      socketTimeout: 10000,
       auth: { user: cfg.user, pass: cfg.pass }
     });
   }
@@ -89,15 +100,86 @@ function buildEmailHtml({ title, preheader, bodyLines = [], highlights = [], otp
   `;
 }
 
-async function sendSingleEmail({ to, subject, eventType, title, preheader, bodyLines = [], highlights = [], db, broadcastEvent }) {
+async function recordAndBroadcastEmail({ to, subject, eventType, summary, highlights, status, messageId, provider, error, db, broadcastEvent }) {
+  const record = {
+    id: `MAIL-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+    to,
+    subject,
+    eventType: eventType || 'UPDATE',
+    summary,
+    highlights: highlights || [],
+    status,
+    messageId,
+    provider,
+    error: error || null,
+    timestamp: new Date().toISOString()
+  };
+  if (db && typeof db.addEmailLog === 'function') {
+    await db.addEmailLog(record);
+  }
+  if (typeof broadcastEvent === 'function') {
+    broadcastEvent('email_sent', record);
+  }
+  return record;
+}
+
+async function sendViaHttpsRelay({ relayUrl, cleanTo, subject, eventType, title, preheader, bodyLines = [], highlights = [], otpCode = null, includeOwner = true, db, broadcastEvent }) {
+  if (!relayUrl || typeof fetch !== 'function') return null;
+  try {
+    const res = await fetch(relayUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined,
+      body: JSON.stringify({
+        userEmail: cleanTo || OWNER_ADMIN_EMAIL,
+        subject,
+        eventType: eventType || 'UPDATE',
+        title: title || subject,
+        preheader,
+        summary: bodyLines[0] || subject,
+        bodyLines,
+        highlights,
+        otpCode,
+        includeOwner
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data?.smtpConfigured || !Array.isArray(data?.sent) || data.sent.length === 0) {
+      return null;
+    }
+
+    let primaryRecord = null;
+    for (const s of data.sent) {
+      const rec = await recordAndBroadcastEmail({
+        to: s.to,
+        subject: s.to === OWNER_ADMIN_EMAIL && isValidEmail(cleanTo) && cleanTo !== OWNER_ADMIN_EMAIL ? `[MedCo Update] ${subject}` : subject,
+        eventType,
+        summary: bodyLines[0] || subject,
+        highlights,
+        status: s.status || 'sent',
+        messageId: s.messageId || `relay-${Date.now()}`,
+        provider: 'vercel-https-relay',
+        error: null,
+        db,
+        broadcastEvent
+      });
+      if (!primaryRecord) primaryRecord = rec;
+    }
+    return primaryRecord;
+  } catch (err) {
+    return null;
+  }
+}
+
+async function sendSingleEmail({ to, subject, eventType, title, preheader, bodyLines = [], highlights = [], otpCode = null, db, broadcastEvent }) {
   const cleanTo = String(to || '').trim().toLowerCase();
   if (!isValidEmail(cleanTo)) {
     return null;
   }
 
   const cfg = getSmtpConfig();
-  const transporter = getTransporter();
-  const html = buildEmailHtml({ title: title || subject, preheader, bodyLines, highlights });
+  const transporter = process.env.MEDCO_DISABLE_LIVE_MAIL === '1' ? null : getTransporter();
+  const html = buildEmailHtml({ title: title || subject, preheader, bodyLines, highlights, otpCode });
   const text = `${title || subject}\n\n${bodyLines.join('\n')}\n\n${highlights.map((h) => `${h.label}: ${h.value}`).join('\n')}`;
 
   let status = 'outbox_logged';
@@ -121,33 +203,25 @@ async function sendSingleEmail({ to, subject, eventType, title, preheader, bodyL
     }
   }
 
-  const record = {
-    id: `MAIL-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+  return recordAndBroadcastEmail({
     to: cleanTo,
     subject,
-    eventType: eventType || 'UPDATE',
+    eventType,
     summary: bodyLines[0] || subject,
     highlights,
     status,
     messageId,
-    provider: cfg.configured ? cfg.host : 'medco-outbox-log',
+    provider: cfg.configured ? (cfg.host || 'smtp.gmail.com') : 'medco-outbox-log',
     error: errorDetail,
-    timestamp: new Date().toISOString()
-  };
-
-  if (db && typeof db.addEmailLog === 'function') {
-    await db.addEmailLog(record);
-  }
-  if (typeof broadcastEvent === 'function') {
-    broadcastEvent('email_sent', record);
-  }
-
-  return record;
+    db,
+    broadcastEvent
+  });
 }
 
 /**
  * Dispatches an update email to the user's address AND automatically copies the platform owner
  * (kumarishav1456@gmail.com) so every clinical, billing, and auth update reaches both addresses.
+ * Uses HTTPS relay automatically on Render (where outbound SMTP ports are blocked) or as fallback.
  */
 async function dispatchEmail({
   to,
@@ -157,14 +231,60 @@ async function dispatchEmail({
   preheader,
   bodyLines = [],
   highlights = [],
+  otpCode = null,
   db,
   broadcastEvent,
   includeOwner = true
 }) {
   const cleanTo = String(to || '').trim().toLowerCase();
+  const relayUrl = getMailRelayUrl();
+
+  // On Render Free tier (outbound SMTP 465/587 blocked), deliver instantaneously via HTTPS relay first
+  if (process.env.RENDER && relayUrl) {
+    const relayed = await sendViaHttpsRelay({
+      relayUrl,
+      cleanTo,
+      subject,
+      eventType,
+      title,
+      preheader,
+      bodyLines,
+      highlights,
+      otpCode,
+      includeOwner,
+      db,
+      broadcastEvent
+    });
+    if (relayed && relayed.status === 'sent') {
+      return relayed;
+    }
+  }
+
   const primaryRecord = isValidEmail(cleanTo)
-    ? await sendSingleEmail({ to: cleanTo, subject, eventType, title, preheader, bodyLines, highlights, db, broadcastEvent })
+    ? await sendSingleEmail({ to: cleanTo, subject, eventType, title, preheader, bodyLines, highlights, otpCode, db, broadcastEvent })
     : null;
+
+  // If direct SMTP timed out/failed locally or on cloud, fall back cleanly to HTTPS relay
+  if (primaryRecord && primaryRecord.status === 'failed' && process.env.MEDCO_DISABLE_LIVE_MAIL !== '1') {
+    const fallbackRelayUrl = relayUrl || DEFAULT_VERCEL_RELAY;
+    const relayed = await sendViaHttpsRelay({
+      relayUrl: fallbackRelayUrl,
+      cleanTo,
+      subject,
+      eventType,
+      title,
+      preheader,
+      bodyLines,
+      highlights,
+      otpCode,
+      includeOwner,
+      db,
+      broadcastEvent
+    });
+    if (relayed && relayed.status === 'sent') {
+      return relayed;
+    }
+  }
 
   if (includeOwner && isValidEmail(OWNER_ADMIN_EMAIL) && cleanTo !== OWNER_ADMIN_EMAIL) {
     const ownerHighlights = [
@@ -179,6 +299,7 @@ async function dispatchEmail({
       preheader: preheader ? `Owner Copy • ${preheader}` : `Owner Copy • ${eventType || 'Update'}`,
       bodyLines,
       highlights: ownerHighlights,
+      otpCode,
       db,
       broadcastEvent
     });
