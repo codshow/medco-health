@@ -353,7 +353,6 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
   });
 
   const server = await device.gatt.connect();
-  const subscribedSensors = [];
   const discoveredServices = [];
 
   try {
@@ -361,98 +360,6 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
     services.forEach((s) => discoveredServices.push(s.uuid));
   } catch (err) {
     // Some devices restrict full primary service enumeration
-  }
-
-  try {
-    const hrService = await server.getPrimaryService('heart_rate');
-    const hrChar = await hrService.getCharacteristic('heart_rate_measurement');
-    await hrChar.startNotifications();
-    hrChar.addEventListener('characteristicvaluechanged', (event) => {
-      const hr = parseHeartRatePacket(event.target.value);
-      if (hr !== null && onVitalsUpdate) {
-        onVitalsUpdate({ heartRate: hr, source: 'ble', deviceName: device.name || 'BLE Smartwatch' });
-      }
-    });
-    subscribedSensors.push('Heart Rate (0x180D)');
-  } catch (err) {
-    // Heart rate GATT service optional
-  }
-
-  try {
-    const bpService = await server.getPrimaryService('blood_pressure');
-    const bpChar = await bpService.getCharacteristic('blood_pressure_measurement');
-    await bpChar.startNotifications();
-    bpChar.addEventListener('characteristicvaluechanged', (event) => {
-      const bp = parseBloodPressurePacket(event.target.value);
-      if (bp && onVitalsUpdate) {
-        onVitalsUpdate({
-          systolic: bp.systolic,
-          diastolic: bp.diastolic,
-          source: 'ble',
-          deviceName: device.name || 'BLE Smartwatch'
-        });
-      }
-    });
-    subscribedSensors.push('Blood Pressure (0x1810)');
-  } catch (err) {
-    // Blood pressure GATT service optional
-  }
-
-  try {
-    const plxService = await server.getPrimaryService('pulse_oximeter');
-    for (const charUuid of ['plx_continuous_measurement', 'plx_spot_check_measurement']) {
-      try {
-        const plxChar = await plxService.getCharacteristic(charUuid);
-        await plxChar.startNotifications();
-        plxChar.addEventListener('characteristicvaluechanged', (event) => {
-          const plx = parsePulseOximeterPacket(event.target.value);
-          if (plx && onVitalsUpdate) {
-            const update = { source: 'ble', deviceName: device.name || 'BLE Smartwatch' };
-            if (plx.spo2 !== null) update.spo2 = plx.spo2;
-            if (plx.heartRate !== null) update.heartRate = plx.heartRate;
-            onVitalsUpdate(update);
-          }
-        });
-        subscribedSensors.push('Pulse Oximeter SpO2 (0x1822)');
-      } catch (e) {
-        // Optional characteristic
-      }
-    }
-  } catch (err) {
-    // SpO2 GATT service optional
-  }
-
-  // Attempt Da Fit / Moyoung proprietary GATT notify stream (0xFEEA / 0xFEE3 + live HR enable on 0xFEE2)
-  try {
-    const daFitService = await server.getPrimaryService(BLE_SERVICES.DA_FIT_SERVICE);
-    const chars = await daFitService.getCharacteristics();
-    for (const c of chars) {
-      if (c.properties?.notify || c.properties?.indicate) {
-        try {
-          await c.startNotifications();
-          c.addEventListener('characteristicvaluechanged', (event) => {
-            const dv = event.target.value;
-            if (dv && dv.byteLength >= 6 && onVitalsUpdate) {
-              const maybeHr = dv.getUint8(5);
-              if (maybeHr >= 40 && maybeHr <= 200) {
-                onVitalsUpdate({ heartRate: maybeHr, source: 'ble', deviceName: device.name || 'CB-STELLR (Da Fit)' });
-              }
-            }
-          });
-          subscribedSensors.push(`Da Fit Notify (${c.uuid.slice(4, 8).toUpperCase()})`);
-        } catch (e) {
-          // Skip non-subscribable char
-        }
-      }
-    }
-    try {
-      const writeChar = await daFitService.getCharacteristic(BLE_SERVICES.DA_FIT_WRITE_CHAR);
-      await writeChar.writeValueWithoutResponse(new Uint8Array([0xfe, 0xea, 0x20, 0x01, 0x69, 0x01]));
-    } catch (e) {
-      // Some Da Fit bands require vendor app handshake before accepting write commands
-    }
-  } catch (err) {
-    // Proprietary Da Fit service not exposed on this watch
   }
 
   let battery = null;
@@ -475,14 +382,116 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
     // Device info optional
   }
 
+  const finalDeviceName = hardwareModel || device.name || 'BLE Smartwatch';
+
+  const startSync = async () => {
+    const subscribedSensors = [];
+
+    try {
+      const hrService = await server.getPrimaryService('heart_rate');
+      const hrChar = await hrService.getCharacteristic('heart_rate_measurement');
+      await hrChar.startNotifications();
+      hrChar.addEventListener('characteristicvaluechanged', (event) => {
+        const hr = parseHeartRatePacket(event.target.value);
+        if (hr !== null && onVitalsUpdate) {
+          onVitalsUpdate({ heartRate: hr, source: 'ble', deviceName: finalDeviceName });
+        }
+      });
+      subscribedSensors.push('Heart Rate (0x180D)');
+    } catch (err) {
+      // Heart rate GATT service optional
+    }
+
+    try {
+      const bpService = await server.getPrimaryService('blood_pressure');
+      const bpChar = await bpService.getCharacteristic('blood_pressure_measurement');
+      await bpChar.startNotifications();
+      bpChar.addEventListener('characteristicvaluechanged', (event) => {
+        const bp = parseBloodPressurePacket(event.target.value);
+        if (bp && onVitalsUpdate) {
+          onVitalsUpdate({
+            systolic: bp.systolic,
+            diastolic: bp.diastolic,
+            source: 'ble',
+            deviceName: finalDeviceName
+          });
+        }
+      });
+      subscribedSensors.push('Blood Pressure (0x1810)');
+    } catch (err) {
+      // Blood pressure GATT service optional
+    }
+
+    try {
+      const plxService = await server.getPrimaryService('pulse_oximeter');
+      for (const charUuid of ['plx_continuous_measurement', 'plx_spot_check_measurement']) {
+        try {
+          const plxChar = await plxService.getCharacteristic(charUuid);
+          await plxChar.startNotifications();
+          plxChar.addEventListener('characteristicvaluechanged', (event) => {
+            const plx = parsePulseOximeterPacket(event.target.value);
+            if (plx && onVitalsUpdate) {
+              const update = { source: 'ble', deviceName: finalDeviceName };
+              if (plx.spo2 !== null) update.spo2 = plx.spo2;
+              if (plx.heartRate !== null) update.heartRate = plx.heartRate;
+              onVitalsUpdate(update);
+            }
+          });
+          subscribedSensors.push('Pulse Oximeter SpO2 (0x1822)');
+        } catch (e) {
+          // Optional characteristic
+        }
+      }
+    } catch (err) {
+      // SpO2 GATT service optional
+    }
+
+    // Attempt Da Fit / Moyoung proprietary GATT notify stream (0xFEEA / 0xFEE3 + live HR enable on 0xFEE2)
+    try {
+      const daFitService = await server.getPrimaryService(BLE_SERVICES.DA_FIT_SERVICE);
+      const chars = await daFitService.getCharacteristics();
+      for (const c of chars) {
+        if (c.properties?.notify || c.properties?.indicate) {
+          try {
+            await c.startNotifications();
+            c.addEventListener('characteristicvaluechanged', (event) => {
+              const dv = event.target.value;
+              if (dv && dv.byteLength >= 6 && onVitalsUpdate) {
+                const maybeHr = dv.getUint8(5);
+                if (maybeHr >= 40 && maybeHr <= 200) {
+                  onVitalsUpdate({ heartRate: maybeHr, source: 'ble', deviceName: finalDeviceName });
+                }
+              }
+            });
+            subscribedSensors.push(`Da Fit Notify (${c.uuid.slice(4, 8).toUpperCase()})`);
+          } catch (e) {
+            // Skip non-subscribable char
+          }
+        }
+      }
+      try {
+        const writeChar = await daFitService.getCharacteristic(BLE_SERVICES.DA_FIT_WRITE_CHAR);
+        await writeChar.writeValueWithoutResponse(new Uint8Array([0xfe, 0xea, 0x20, 0x01, 0x69, 0x01]));
+      } catch (e) {
+        // Some Da Fit bands require vendor app handshake before accepting write commands
+      }
+    } catch (err) {
+      // Proprietary Da Fit service not exposed on this watch
+    }
+
+    return {
+      subscribedSensors,
+      subscribedAny: subscribedSensors.length > 0
+    };
+  };
+
   return {
     device,
     server,
-    deviceName: hardwareModel || device.name || 'BLE Smartwatch',
+    deviceName: finalDeviceName,
     battery,
     discoveredServices,
-    subscribedSensors,
-    subscribedAny: subscribedSensors.length > 0
+    startSync
   };
 }
 

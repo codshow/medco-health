@@ -194,6 +194,7 @@ export default function VitalsDashboard({
   apiBase = '',
   onConnectBLE,
   onScanAllBLE,
+  onStartBLESync,
   onOpenWatchBridge,
   onToggleSimulation,
   onToggleWalking,
@@ -267,6 +268,15 @@ export default function VitalsDashboard({
           <button className="medco-btn-primary" onClick={onConnectBLE}>
             <WatchIcon size={15} /> Connect Smartwatch (BLE)
           </button>
+          {watchStatus.connected && watchStatus.source === 'ble' && !watchStatus.syncing && onStartBLESync && (
+            <button
+              className="medco-btn-primary"
+              style={{ background: '#059669' }}
+              onClick={onStartBLESync}
+            >
+              Start Syncing →
+            </button>
+          )}
           {onScanAllBLE && (
             <button className="medco-btn-secondary" onClick={onScanAllBLE}>
               <SearchIcon size={15} /> Pair CB-STELLR / Any BLE

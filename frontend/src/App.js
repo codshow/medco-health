@@ -202,6 +202,7 @@ function App() {
   const [vitalsHistory, setVitalsHistory] = useState([]);
   const [watchStatus, setWatchStatus] = useState({
     connected: false,
+    syncing: false,
     simulating: false,
     source: 'offline',
     deviceName: 'No Smartwatch Paired',
@@ -211,6 +212,7 @@ function App() {
     discoveredServices: [],
     error: null
   });
+  const bleStartSyncRef = useRef(null);
   const [spikeMode, setSpikeMode] = useState(false);
   const [walkingSim, setWalkingSim] = useState(false);
   const [consecutiveAlerts, setConsecutiveAlerts] = useState(0);
@@ -971,6 +973,7 @@ function App() {
         }
       });
       bleDeviceRef.current = result.device;
+      bleStartSyncRef.current = result.startSync;
       // Clear mock defaults so only genuine BLE telemetry populates each sensor metric
       setVitals({
         heartRate: null,
@@ -984,39 +987,32 @@ function App() {
       });
       setWatchStatus({
         connected: true,
+        syncing: false,
         simulating: false,
         source: 'ble',
         deviceName: result.deviceName,
         disconnectedNotice: false,
         packetCount: 0,
-        subscribedSensors: result.subscribedSensors || [],
+        subscribedSensors: [],
         discoveredServices: result.discoveredServices || [],
-        error: result.subscribedAny
-          ? null
-          : `Connected to ${result.deviceName} (${(result.discoveredServices || []).length} GATT services found), but standard Heart Rate (0x180D) / BP (0x1810) characteristics were not exposed by its firmware.`
+        error: null
       });
-      // Auto-trigger Immediate Alert (0x1802) vibration pulse on connect when supported by watch
-      pingSmartwatchBLE(result.device)
-        .then(() => addToast(`Wrist alert sent to ${result.deviceName}!`, 'success'))
-        .catch(() => {});
       triggerWatchHandshakeVisual(
         result.deviceName,
-        result.subscribedSensors?.length
-          ? `Listening: ${result.subscribedSensors.join(', ')}`
-          : 'Connected via BLE GATT'
+        'Device paired! Tap "Start Syncing →" to begin reading live watch sensors.'
       );
       sendDualUpdateEmail({
         userEmail: sessionIdentifier,
         subject: `MedCo Smartwatch Paired: ${result.deviceName}`,
         eventType: 'WATCH_PAIRED',
-        title: 'Smartwatch Telemetry Stream Connected',
-        summary: `${result.deviceName} is now paired via BLE GATT and streaming live vitals.`,
+        title: 'Smartwatch Paired — Ready to Sync',
+        summary: `${result.deviceName} paired cleanly via Web Bluetooth (${(result.discoveredServices || []).length} GATT services found).`,
         highlights: [
           { label: 'Wearable Device', value: result.deviceName },
           { label: 'Sync Source', value: 'BLE GATT' }
         ]
       });
-      addToast(`Paired with ${result.deviceName} via BLE GATT.`, 'success');
+      addToast(`Connected to ${result.deviceName}! Click "Start Syncing →" to fetch live vitals.`, 'success');
     } catch (err) {
       const msg = err.message || 'BLE pairing cancelled or unavailable.';
       setWatchStatus((prev) => ({ ...prev, error: msg }));
@@ -1024,10 +1020,45 @@ function App() {
         setBridgeScanState('scanning');
         setShowManualWatchForm(false);
         setWatchBridgeModal(true);
-        addToast('Opening Smartwatch Discovery Bridge...', 'info');
+        addToast('This browser blocks Bluetooth device search. See compatible browsers.', 'warning');
       } else {
-        addToast('BLE smartwatch not connected. Try iPhone / Da Fit Sync or Demo Sync.', 'warning');
+        addToast('BLE smartwatch not connected.', 'warning');
       }
+    }
+  };
+
+  const handleStartBLESync = async () => {
+    if (typeof bleStartSyncRef.current !== 'function') {
+      addToast('Connect your Bluetooth smartwatch first.', 'warning');
+      return;
+    }
+    try {
+      const { subscribedSensors, subscribedAny } = await bleStartSyncRef.current();
+      pingSmartwatchBLE(bleDeviceRef.current)
+        .then(() => addToast(`Wrist alert sent to ${watchStatus.deviceName}!`, 'success'))
+        .catch(() => {});
+      setWatchStatus((prev) => ({
+        ...prev,
+        syncing: true,
+        subscribedSensors: subscribedSensors || [],
+        error: subscribedAny
+          ? null
+          : `Connected to ${prev.deviceName} (${(prev.discoveredServices || []).length} services), but standard HR (0x180D) / BP (0x1810) services are locked by watch firmware.`
+      }));
+      triggerWatchHandshakeVisual(
+        watchStatus.deviceName,
+        subscribedSensors?.length
+          ? `Syncing: ${subscribedSensors.join(', ')}`
+          : 'Listening for GATT packets...'
+      );
+      addToast(
+        subscribedAny
+          ? `Syncing live data from ${watchStatus.deviceName} (${subscribedSensors.join(', ')})`
+          : `Synced listeners active on ${watchStatus.deviceName}.`,
+        'success'
+      );
+    } catch (err) {
+      addToast(err?.message || 'Could not start telemetry stream on this watch.', 'warning');
     }
   };
 
@@ -3549,6 +3580,7 @@ function App() {
           apiBase={API_BASE}
           onConnectBLE={() => handleConnectBLE(false)}
           onScanAllBLE={() => handleConnectBLE(true)}
+          onStartBLESync={handleStartBLESync}
           onOpenWatchBridge={() => {
             setBridgeScanState('scanning');
             setShowManualWatchForm(false);
@@ -3751,65 +3783,56 @@ function App() {
         />
       )}
 
-      {/* Live Phone Webhook & Direct BLE Setup Modal (Safari / Brave without Web Bluetooth) */}
+      {/* Browser Bluetooth Limitation & Genuine Setup Guide (iOS Safari/Chrome or Brave without BLE flag) */}
       {watchBridgeModal && (
         <AccessibleModal
-          title="Connect Real Smartwatch or Phone Bridge"
+          title="Bluetooth Search Unavailable in This Browser"
           onClose={() => setWatchBridgeModal(false)}
         >
-          <div style={{ display: 'grid', gap: '12px', fontSize: '13px', color: 'var(--text-secondary)' }}>
-            <div style={{ background: 'var(--bg-amber-soft, #fffbeb)', border: '1px solid #f59e0b', borderRadius: '10px', padding: '10px 12px', lineHeight: 1.55, color: 'var(--text-primary)' }}>
-              <strong>Direct Hardware Bluetooth Requirement:</strong> iPhone Safari blocks browser Bluetooth natively. To pair physical <strong>Crossbeats CB-STELLR</strong> over BLE, open this page in <strong>Bluefy</strong> (iOS App Store) or <strong>Google Chrome</strong> (Mac/Windows/Android), OR stream live from your phone via the <strong>Apple Health / Da Fit Webhook</strong> below:
+          <div style={{ display: 'grid', gap: '12px', fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+            <div style={{ background: 'var(--bg-red-soft)', border: '1px solid #ef4444', borderRadius: '10px', padding: '12px', color: 'var(--text-primary)' }}>
+              <strong>Why devices didn&apos;t search here:</strong> Apple iOS blocks Web Bluetooth (`navigator.bluetooth`) inside <strong>iPhone Safari &amp; Chrome iOS</strong>, so no website can open a Bluetooth scanner in those browsers.
             </div>
 
-            <div style={{ background: 'var(--bg-subtle)', padding: '14px', borderRadius: '12px', border: '1px solid var(--border-color)', display: 'grid', gap: '10px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                <strong style={{ color: 'var(--text-heading)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                  <WatchIcon size={15} /> Live Phone Webhook Receiver
-                </strong>
-                <span className="medco-status-chip online" style={{ fontSize: '11px' }}>Listening (3.5s poll)</span>
-              </div>
+            <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '12px', display: 'grid', gap: '8px' }}>
+              <strong style={{ color: 'var(--text-heading)' }}>How to Open Real Bluetooth Search → Pair Watch → Start Syncing:</strong>
+              <div><strong>1. On iPhone:</strong> Install the free <strong>Bluefy – Web BLE Browser</strong> app from the App Store and open <code>medco-health.vercel.app</code> inside Bluefy → tap <strong>Connect Smartwatch (BLE)</strong> to search and connect your watch!</div>
+              <div><strong>2. On Laptop (Mac/Windows) or Android:</strong> Open <code>medco-health.vercel.app</code> in <strong>Google Chrome</strong> (disconnect watch from iPhone Bluetooth first), tap <strong>Connect Smartwatch (BLE)</strong> → select your device → tap <strong>Start Syncing</strong>!</div>
+            </div>
 
-              {bridgeScanState === 'scanning' ? (
-                <div style={{ padding: '14px 12px', textAlign: 'center', background: 'var(--bg-card)', borderRadius: '10px', border: '1px dashed var(--border-strong)' }}>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', marginBottom: '6px', padding: '5px 12px', borderRadius: '9999px', background: 'var(--bg-emerald-soft)', border: '1px solid rgba(15,118,110,0.25)' }}>
-                    <span className="medco-logo-icon" style={{ width: '22px', height: '22px', borderRadius: '6px' }}><StethoscopeIcon size={12} /></span>
-                    <span className="medco-pulse-dot" />
-                    <WatchIcon size={15} />
-                  </div>
-                  <div style={{ fontWeight: 700, color: 'var(--bg-accent)', marginBottom: '2px' }}>Checking live webhook telemetry channel...</div>
-                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Waiting for real readings pushed from your phone / Shortcuts</div>
-                </div>
-              ) : (
-                <div style={{ display: 'grid', gap: '8px' }}>
-                  <div style={{ padding: '10px 12px', background: 'var(--bg-card)', borderRadius: '10px', border: '1px solid var(--border-color)', fontSize: '12px', lineHeight: 1.55 }}>
-                    <strong style={{ color: 'var(--text-heading)' }}>Ready for Real Phone Sync:</strong> Run your iPhone Apple Shortcut (or Android HTTP Shortcut) posting Da Fit / Health data to your webhook URL. Readings will appear automatically on the dashboard—zero fake data!
-                  </div>
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="medco-btn-primary"
-                      style={{ flex: '1 1 170px', fontSize: '12px' }}
-                      onClick={() => {
-                        const isLocal = /localhost|127\.0\.0\.1/.test(API_BASE);
-                        const hookUrl = `${(isLocal ? `http://${lanIp || '127.0.0.1'}:5001` : API_BASE).replace(/\/$/, '')}/api/integrations/wearable/webhook?token=${profile?.webhookToken || 'medco_wk_demo_rahul_2026'}`;
-                        navigator.clipboard?.writeText?.(hookUrl);
-                        addToast('Copied live Webhook URL for iPhone Shortcut.', 'success');
-                      }}
-                    >
-                      Copy iPhone Webhook URL
-                    </button>
-                    <button
-                      type="button"
-                      className="medco-btn-secondary"
-                      style={{ flex: '1 1 150px', fontSize: '12px' }}
-                      onClick={() => setShowManualWatchForm((v) => !v)}
-                    >
-                      {showManualWatchForm ? 'Hide Wrist Entry' : 'Log Actual Wrist Reading'}
-                    </button>
-                  </div>
-                </div>
-              )}
+            <div style={{ display: 'grid', gap: '8px' }}>
+              <button
+                type="button"
+                className="medco-btn-primary"
+                style={{ width: '100%' }}
+                onClick={() => {
+                  setWatchBridgeModal(false);
+                  if (!watchStatus.simulating) handleToggleSimulation();
+                }}
+              >
+                Preview Demo Dashboard (Simulated Data)
+              </button>
+              <button
+                type="button"
+                className="medco-btn-login"
+                style={{ width: '100%', fontSize: '12px' }}
+                onClick={() => {
+                  const isLocal = /localhost|127\.0\.0\.1/.test(API_BASE);
+                  const hookUrl = `${(isLocal ? `http://${lanIp || '127.0.0.1'}:5001` : API_BASE).replace(/\/$/, '')}/api/integrations/wearable/webhook?token=${profile?.webhookToken || 'medco_wk_demo_rahul_2026'}`;
+                  navigator.clipboard?.writeText?.(hookUrl);
+                  addToast('Copied Apple Shortcut Webhook URL to clipboard.', 'success');
+                }}
+              >
+                Copy iPhone Apple Health Webhook URL
+              </button>
+              <button
+                type="button"
+                className="medco-btn-login"
+                style={{ width: '100%', fontSize: '12px' }}
+                onClick={() => setShowManualWatchForm((v) => !v)}
+              >
+                {showManualWatchForm ? 'Hide Wrist Snapshot Entry' : 'Log Wrist Snapshot Manually'}
+              </button>
             </div>
 
             {showManualWatchForm && (
@@ -3820,7 +3843,6 @@ function App() {
                 }}
                 style={{ display: 'grid', gap: '10px', background: 'var(--bg-subtle)', padding: '12px', borderRadius: '10px', border: '1px solid var(--border-color)' }}
               >
-                <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-heading)' }}>Enter Exact Values Read from Your Watch</div>
                 <div className="medco-form-2col">
                   <input type="number" className="medco-input" placeholder="HR (bpm)" value={watchBridgeForm.heartRate} onChange={(e) => setWatchBridgeForm((f) => ({ ...f, heartRate: e.target.value }))} />
                   <input type="number" className="medco-input" placeholder="SpO2 (%)" value={watchBridgeForm.spo2} onChange={(e) => setWatchBridgeForm((f) => ({ ...f, spo2: e.target.value }))} />
@@ -3832,40 +3854,6 @@ function App() {
                 </button>
               </form>
             )}
-
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', paddingTop: '4px', borderTop: '1px solid var(--border-color)' }}>
-              <button
-                type="button"
-                className="medco-btn-login"
-                style={{ flex: '1 1 170px', fontSize: '11.5px' }}
-                onClick={async () => {
-                  if (typeof window !== 'undefined' && 'Notification' in window && window.Notification.requestPermission) {
-                    const perm = await window.Notification.requestPermission();
-                    if (perm === 'granted') {
-                      new window.Notification('MedCo Watch Alert Linked', {
-                        body: 'Wrist notification banner active when Da Fit mirrors notifications.'
-                      });
-                      addToast('Wrist-mirror notification enabled!', 'success');
-                      return;
-                    }
-                  }
-                  addToast('Enable notifications in phone settings + Da Fit → Notifications.', 'info');
-                }}
-              >
-                Enable Watch Alert Banner
-              </button>
-              <button
-                type="button"
-                className="medco-btn-login"
-                style={{ flex: '1 1 170px', fontSize: '11.5px' }}
-                onClick={() => {
-                  setWatchBridgeModal(false);
-                  if (!watchStatus.simulating) handleToggleSimulation();
-                }}
-              >
-                Preview Demo Simulator (Sample Data)
-              </button>
-            </div>
           </div>
         </AccessibleModal>
       )}

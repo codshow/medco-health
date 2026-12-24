@@ -447,7 +447,7 @@ test('shows Session Timeout Warning after inactivity, allows Stay Signed In, and
   }
 });
 
-test('opens Live Phone Webhook Bridge modal when Web Bluetooth is unavailable and logs actual CB-STELLR wrist reading', async () => {
+test('shows honest Bluetooth Browser Guide when Web Bluetooth is unavailable and pairs BLE with Start Syncing when available', async () => {
   render(<App />);
   fireEvent.click(screen.getByRole('button', { name: /Vitals & Watch/i }));
   completeDemoPatientLoginViaModal();
@@ -455,9 +455,9 @@ test('opens Live Phone Webhook Bridge modal when Web Bluetooth is unavailable an
   const bleBtn = await screen.findByRole('button', { name: /Connect Smartwatch \(BLE\)/i });
   fireEvent.click(bleBtn);
 
-  expect(await screen.findByText(/Connect Real Smartwatch or Phone Bridge/i)).toBeInTheDocument();
-  const manualBtn = await screen.findByRole('button', { name: /Log Actual Wrist Reading/i }, { timeout: 2500 });
-  fireEvent.click(manualBtn);
+  expect(await screen.findByText(/Bluetooth Search Unavailable in This Browser/i)).toBeInTheDocument();
+  expect(screen.getByText(/Bluefy – Web BLE Browser/i)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Log Wrist Snapshot Manually/i }));
   fireEvent.click(screen.getByRole('button', { name: /Save Wrist Reading/i }));
 
   expect(await screen.findByText(/Connected • Crossbeats CB-STELLR \(Da Fit\)/i)).toBeInTheDocument();
