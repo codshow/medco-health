@@ -949,6 +949,8 @@ async function createApp({ dbFile } = {}) {
     const payerEmail = String(email || req.user?.identifier || '').trim().toLowerCase();
     const isPmjay = String(method || '').toLowerCase() === 'pmjay';
     const numericAmount = isPmjay ? 0 : (Number(amount) || 399);
+    const numericBase = Math.max(numericAmount, Number(req.body?.baseAmount) || numericAmount);
+    const numericDiscount = Math.max(0, Number(req.body?.discountAmount) || (isPmjay ? numericBase : Math.max(0, numericBase - numericAmount)));
     const paymentRecord = {
       id: `PAYREC-${Date.now()}`,
       invoiceNo: `INV-MC-${Math.floor(100000 + Math.random() * 900000)}`,
@@ -960,9 +962,15 @@ async function createApp({ dbFile } = {}) {
       description: description || 'Clinical Consultation & Platform Checkout',
       category: category || 'Consultation',
       amount: numericAmount,
+      baseAmount: numericBase,
+      discountAmount: numericDiscount,
+      promoCode: req.body?.promoCode || null,
       method: String(method || 'upi').toUpperCase(),
+      paymentDetail: req.body?.paymentDetail || String(method || 'upi').toUpperCase(),
       pmjayCardId: req.body?.pmjayCardId || null,
       abhaNumber: req.body?.abhaNumber || null,
+      serviceNotes: req.body?.serviceNotes || '',
+      bookingDetails: req.body?.bookingDetails || null,
       status: isPmjay ? 'PM-JAY Cashless Approved' : 'Paid',
       bookingId: bookingId ? String(bookingId) : null,
       createdAt: new Date().toISOString()
@@ -984,21 +992,22 @@ async function createApp({ dbFile } = {}) {
         ? `Ayushman PM-JAY Cashless Approved (${orderId}) — ${paymentRecord.invoiceNo}`
         : `Order Confirmed (${orderId}) — MedCo Receipt ${paymentRecord.invoiceNo} (₹${numericAmount})`,
       eventType: 'PAYMENT_VERIFIED',
-      title: isPmjay ? 'Ayushman Bharat PM-JAY Cashless Claim Approved' : 'Order Confirmed & Payment Verified',
+      title: isPmjay ? 'Ayushman Bharat PM-JAY Cashless Claim Approved' : 'Official Payment Receipt & Order Confirmed',
       preheader: `Invoice ${paymentRecord.invoiceNo} • ${orderId}`,
       bodyLines: [
         isPmjay
-          ? `Hello ${paymentRecord.patientName}, your Ayushman Bharat PM-JAY cashless claim (${req.body?.pmjayCardId || 'Verified Card'}) for ${paymentRecord.description} was approved with ₹0 patient co-pay.`
-          : `Thank you ${paymentRecord.patientName}. Your HMAC-verified payment of ₹${numericAmount} has been processed cleanly and confirmed.`
+          ? `Hello ${paymentRecord.patientName}, your Ayushman Bharat PM-JAY cashless claim (${req.body?.pmjayCardId || 'Verified Card'}) for ${paymentRecord.description} was approved with ₹0 patient co-pay. Your official PDF receipt is attached.`
+          : `Thank you ${paymentRecord.patientName}. Your HMAC-verified payment of ₹${numericAmount} is confirmed. Your official PDF receipt is attached.`
       ],
       highlights: [
         { label: 'Invoice Number', value: paymentRecord.invoiceNo },
         { label: 'Service', value: paymentRecord.description },
         { label: isPmjay ? 'Patient Co-Pay' : 'Amount Paid', value: isPmjay ? '₹0 (PM-JAY Cashless)' : `₹${numericAmount}` },
-        { label: 'Payment Method', value: paymentRecord.method },
+        { label: 'Payment Method', value: paymentRecord.paymentDetail || paymentRecord.method },
         ...(req.body?.pmjayCardId ? [{ label: 'PM-JAY / ABHA ID', value: String(req.body.pmjayCardId) }] : []),
         { label: 'Order / Txn ID', value: `${orderId} / ${paymentId}` }
       ],
+      receiptData: paymentRecord,
       db,
       broadcastEvent
     }).catch(() => {});
@@ -1294,7 +1303,7 @@ async function createApp({ dbFile } = {}) {
 
   // Unified Dual-Email Update Trigger (sends to both user email and owner kumarishav1456@gmail.com)
   app.post('/api/notifications/update', async (req, res) => {
-    const { userEmail, subject, eventType = 'CLINICAL_UPDATE', title, summary, highlights = [] } = req.body || {};
+    const { userEmail, subject, eventType = 'CLINICAL_UPDATE', title, summary, highlights = [], receiptData = null } = req.body || {};
     const cleanUser = String(userEmail || req.user?.identifier || '').trim().toLowerCase();
     const cleanSubject = String(subject || '').trim();
     if (!cleanSubject) {
@@ -1309,6 +1318,7 @@ async function createApp({ dbFile } = {}) {
       preheader: `Dual Notification • ${eventType}`,
       bodyLines: [summary || cleanSubject],
       highlights: Array.isArray(highlights) ? highlights : [],
+      receiptData,
       db,
       broadcastEvent
     });

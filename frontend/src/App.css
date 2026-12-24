@@ -1771,3 +1771,213 @@ h1, h2, h3, .medco-title, .medco-logo-box {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* Official Clinical Payment Receipt Card & Isolated Print Styling */
+.medco-receipt-sheet {
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+}
+
+.medco-receipt-header {
+  background: linear-gradient(135deg, #062825 0%, #0f766e 100%);
+  color: #ffffff;
+  padding: 20px 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.medco-receipt-badge {
+  display: inline-block;
+  background: #10b981;
+  color: #062825;
+  font-weight: 800;
+  font-size: 10.5px;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.medco-receipt-body {
+  padding: 22px 24px;
+}
+
+.medco-receipt-parties {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.medco-receipt-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.medco-receipt-box-title {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #0f766e;
+  margin-bottom: 4px;
+}
+
+.medco-receipt-schedule {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  margin-bottom: 14px;
+  color: #064e3b;
+}
+
+.medco-receipt-txn-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.medco-receipt-txn-cell {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #ffffff;
+}
+
+.medco-receipt-txn-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #64748b;
+}
+
+.medco-receipt-txn-val {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0f172a;
+  margin-top: 2px;
+  word-break: break-all;
+}
+
+.medco-receipt-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 520px;
+}
+
+.medco-receipt-table th {
+  background: #0f766e;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 9px 10px;
+  text-align: left;
+}
+
+.medco-receipt-table td {
+  border-bottom: 1px solid #e2e8f0;
+  padding: 10px;
+  font-size: 12.5px;
+  vertical-align: top;
+}
+
+.medco-receipt-summary-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 16px;
+}
+
+.medco-receipt-mail-log {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  border-radius: 10px;
+  padding: 11px 13px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: #064e3b;
+  word-break: break-word;
+}
+
+.medco-receipt-totals {
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  overflow: hidden;
+  font-size: 12px;
+}
+
+.medco-receipt-tot-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 7px 12px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.medco-receipt-tot-grand {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.medco-receipt-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 14px;
+  border-top: 1px dashed #cbd5e1;
+  padding-top: 12px;
+  font-size: 11px;
+  color: #475569;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+  .medco-receipt-parties,
+  .medco-receipt-summary-grid {
+    grid-template-columns: 1fr;
+  }
+  .medco-receipt-txn-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .medco-receipt-body,
+  .medco-receipt-header {
+    padding: 16px;
+  }
+}
+
+@media print {
+  .no-print,
+  .medco-nav,
+  .medco-scheme-ribbon,
+  .medco-toast-stack,
+  .medco-consent-banner,
+  .medco-footer {
+    display: none !important;
+  }
+  .medco-receipt-sheet {
+    box-shadow: none !important;
+    border: 1px solid #94a3b8 !important;
+  }
+}

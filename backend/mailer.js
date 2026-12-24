@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const { buildReceiptEmailHtml, buildReceiptPdfBuffer, normalizeReceiptData } = require('./receiptService');
 
 const OWNER_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'kumarishav1456@gmail.com').trim().toLowerCase();
 const DEFAULT_VERCEL_RELAY = 'https://medco-health.vercel.app/api/notify';
@@ -123,7 +124,7 @@ async function recordAndBroadcastEmail({ to, subject, eventType, summary, highli
   return record;
 }
 
-async function sendViaHttpsRelay({ relayUrl, cleanTo, subject, eventType, title, preheader, bodyLines = [], highlights = [], otpCode = null, includeOwner = true, db, broadcastEvent }) {
+async function sendViaHttpsRelay({ relayUrl, cleanTo, subject, eventType, title, preheader, bodyLines = [], highlights = [], otpCode = null, receiptData = null, includeOwner = true, db, broadcastEvent }) {
   if (!relayUrl || typeof fetch !== 'function') return null;
   try {
     const res = await fetch(relayUrl, {
@@ -140,6 +141,7 @@ async function sendViaHttpsRelay({ relayUrl, cleanTo, subject, eventType, title,
         bodyLines,
         highlights,
         otpCode,
+        receiptData,
         includeOwner
       })
     });
@@ -171,7 +173,7 @@ async function sendViaHttpsRelay({ relayUrl, cleanTo, subject, eventType, title,
   }
 }
 
-async function sendSingleEmail({ to, subject, eventType, title, preheader, bodyLines = [], highlights = [], otpCode = null, db, broadcastEvent }) {
+async function sendSingleEmail({ to, subject, eventType, title, preheader, bodyLines = [], highlights = [], otpCode = null, receiptData = null, isOwnerCopy = false, db, broadcastEvent }) {
   const cleanTo = String(to || '').trim().toLowerCase();
   if (!isValidEmail(cleanTo)) {
     return null;
@@ -179,8 +181,20 @@ async function sendSingleEmail({ to, subject, eventType, title, preheader, bodyL
 
   const cfg = getSmtpConfig();
   const transporter = process.env.MEDCO_DISABLE_LIVE_MAIL === '1' ? null : getTransporter();
-  const html = buildEmailHtml({ title: title || subject, preheader, bodyLines, highlights, otpCode });
+  const normalizedReceipt = receiptData ? normalizeReceiptData(receiptData) : null;
+  const html = normalizedReceipt
+    ? buildReceiptEmailHtml(normalizedReceipt, { isOwnerCopy })
+    : buildEmailHtml({ title: title || subject, preheader, bodyLines, highlights, otpCode });
   const text = `${title || subject}\n\n${bodyLines.join('\n')}\n\n${highlights.map((h) => `${h.label}: ${h.value}`).join('\n')}`;
+  const attachments = normalizedReceipt
+    ? [
+        {
+          filename: `MedCo-Receipt-${String(normalizedReceipt.invoiceNo || 'INVOICE').replace(/[^A-Za-z0-9_-]/g, '')}.pdf`,
+          content: buildReceiptPdfBuffer(normalizedReceipt),
+          contentType: 'application/pdf'
+        }
+      ]
+    : undefined;
 
   let status = 'outbox_logged';
   let messageId = `outbox-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -193,7 +207,8 @@ async function sendSingleEmail({ to, subject, eventType, title, preheader, bodyL
         to: cleanTo,
         subject,
         text,
-        html
+        html,
+        ...(attachments ? { attachments } : {})
       });
       status = 'sent';
       messageId = info.messageId || messageId;
@@ -232,6 +247,7 @@ async function dispatchEmail({
   bodyLines = [],
   highlights = [],
   otpCode = null,
+  receiptData = null,
   db,
   broadcastEvent,
   includeOwner = true
@@ -251,6 +267,7 @@ async function dispatchEmail({
       bodyLines,
       highlights,
       otpCode,
+      receiptData,
       includeOwner,
       db,
       broadcastEvent
@@ -261,7 +278,7 @@ async function dispatchEmail({
   }
 
   const primaryRecord = isValidEmail(cleanTo)
-    ? await sendSingleEmail({ to: cleanTo, subject, eventType, title, preheader, bodyLines, highlights, otpCode, db, broadcastEvent })
+    ? await sendSingleEmail({ to: cleanTo, subject, eventType, title, preheader, bodyLines, highlights, otpCode, receiptData, isOwnerCopy: cleanTo === OWNER_ADMIN_EMAIL, db, broadcastEvent })
     : null;
 
   // If direct SMTP timed out/failed locally or on cloud, fall back cleanly to HTTPS relay
@@ -277,6 +294,7 @@ async function dispatchEmail({
       bodyLines,
       highlights,
       otpCode,
+      receiptData,
       includeOwner,
       db,
       broadcastEvent
@@ -300,6 +318,8 @@ async function dispatchEmail({
       bodyLines,
       highlights: ownerHighlights,
       otpCode,
+      receiptData,
+      isOwnerCopy: true,
       db,
       broadcastEvent
     });

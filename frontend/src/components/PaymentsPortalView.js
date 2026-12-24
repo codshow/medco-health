@@ -10,6 +10,10 @@ import {
   SparklesIcon
 } from './Icons';
 import { OWNER_ADMIN_EMAIL } from './AdminPortalView';
+import {
+  downloadReceiptPDF,
+  printOfficialReceipt
+} from '../utils/receiptGenerator';
 
 const CLINICAL_CARE_PACKAGES = [
   {
@@ -48,219 +52,8 @@ const PROMO_CODES = {
   FIRST100: { label: '₹100 First-Order Credit', type: 'flat', value: 100 }
 };
 
-function amountToWordsInr(num) {
-  const n = Math.max(0, Math.round(Number(num) || 0));
-  if (n === 0) return 'Zero Rupees Only';
-  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
-    'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
-  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-  const twoDigits = (x) => (x < 20 ? ones[x] : `${tens[Math.floor(x / 10)]}${x % 10 ? ` ${ones[x % 10]}` : ''}`);
-  const threeDigits = (x) => {
-    const h = Math.floor(x / 100);
-    const rem = x % 100;
-    return `${h ? `${ones[h]} Hundred${rem ? ' ' : ''}` : ''}${rem ? twoDigits(rem) : ''}`;
-  };
-  let rem = n;
-  const parts = [];
-  if (rem >= 100000) {
-    parts.push(`${twoDigits(Math.floor(rem / 100000))} Lakh`);
-    rem %= 100000;
-  }
-  if (rem >= 1000) {
-    parts.push(`${twoDigits(Math.floor(rem / 1000))} Thousand`);
-    rem %= 1000;
-  }
-  if (rem > 0) parts.push(threeDigits(rem));
-  return `Rupees ${parts.join(' ').trim()} Only`;
-}
-
-function printPaymentReceipt(rec) {
-  const win = window.open('', '_blank', 'width=880,height=780');
-  if (!win) return;
-  const escape = (s) =>
-    String(s ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-
-  const pkgMatch = CLINICAL_CARE_PACKAGES.find((p) => String(rec.description || '').includes(p.title));
-  const netAmount = Number(rec.amount) || 0;
-  const baseAmount = Number(rec.baseAmount) || (pkgMatch ? pkgMatch.price : netAmount);
-  const discountAmount = Number(rec.discountAmount) || Math.max(0, baseAmount - netAmount);
-  const serviceScope = rec.serviceNotes || pkgMatch?.desc || 'Verified specialist consultation, clinical telemetry review, and signed digital Rx access.';
-  const sacCode = rec.category === 'Diagnostics' ? '999316' : '999312';
-  const durationLabel = rec.category === 'Telemetry Plan' ? '12 Months' : '1 Session / Order';
-  const issueDate = new Date(rec.createdAt || Date.now());
-  const formattedDate = issueDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-  const formattedTime = issueDate.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const sigPreview = escape(String(rec.signature || 'hmac_sha256_verified_sandbox'));
-
-  win.document.write(`
-    <!doctype html>
-    <html>
-      <head>
-        <title>MedCo Tax &amp; Clinical Invoice — ${escape(rec.invoiceNo)}</title>
-        <style>
-          @page { size: A4; margin: 12mm; }
-          * { box-sizing: border-box; }
-          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; margin: 0; padding: 24px; background: #ffffff; }
-          .sheet { max-width: 780px; margin: 0 auto; border: 1px solid #cbd5e1; border-radius: 12px; overflow: hidden; }
-          .topbar { background: linear-gradient(135deg, #062825 0%, #0f766e 100%); color: #ffffff; padding: 22px 26px; display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
-          .brand { font-size: 21px; font-weight: 800; letter-spacing: -0.02em; }
-          .brand-sub { font-size: 11.5px; color: #ccfbf1; margin-top: 4px; line-height: 1.5; }
-          .inv-meta { text-align: right; font-size: 12px; line-height: 1.65; }
-          .paid-stamp { display: inline-block; background: #10b981; color: #062825; font-weight: 800; font-size: 11px; padding: 3px 10px; border-radius: 9999px; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 6px; }
-          .body { padding: 22px 26px; }
-          .parties { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 18px; }
-          .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px; font-size: 12px; line-height: 1.65; }
-          .card-title { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.07em; color: #0f766e; margin-bottom: 5px; }
-          .txn-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
-          .txn-box { border: 1px solid #e2e8f0; border-radius: 8px; padding: 9px 11px; background: #ffffff; }
-          .txn-lbl { font-size: 10px; font-weight: 700; text-transform: uppercase; color: #64748b; letter-spacing: 0.05em; }
-          .txn-val { font-size: 11.5px; font-weight: 700; color: #0f172a; margin-top: 3px; word-break: break-all; font-variant-numeric: tabular-nums; }
-          table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
-          th { background: #0f766e; color: #ffffff; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 10px 10px; text-align: left; }
-          th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
-          td { border-bottom: 1px solid #e2e8f0; padding: 11px 10px; font-size: 12.5px; vertical-align: top; }
-          .item-title { font-weight: 700; color: #0f172a; }
-          .item-desc { font-size: 11px; color: #475569; margin-top: 3px; line-height: 1.45; }
-          .summary-wrap { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 16px; align-items: start; margin-bottom: 18px; }
-          .mail-box { background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 10px; padding: 12px 14px; font-size: 11.5px; line-height: 1.6; color: #064e3b; }
-          .totals { border: 1px solid #cbd5e1; border-radius: 10px; overflow: hidden; font-size: 12px; }
-          .tot-row { display: flex; justify-content: space-between; padding: 7px 12px; border-bottom: 1px solid #e2e8f0; font-variant-numeric: tabular-nums; }
-          .tot-grand { display: flex; justify-content: space-between; padding: 10px 12px; background: #0f172a; color: #ffffff; font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; }
-          .words { font-size: 11px; color: #334155; font-weight: 600; margin-top: 8px; }
-          .sign-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; border-top: 1px dashed #cbd5e1; padding-top: 14px; font-size: 11px; color: #475569; }
-          .sign-box { text-align: right; }
-          .sign-title { font-size: 12px; font-weight: 800; color: #0f172a; }
-          @media print { body { padding: 0; } .sheet { border: none; } }
-        </style>
-      </head>
-      <body>
-        <div class="sheet">
-          <div class="topbar">
-            <div>
-              <div class="brand">MedCo Smart Healthcare &amp; Telemetry</div>
-              <div class="brand-sub">
-                Clinical Telehealth, BLE Watch Monitoring &amp; Digital Rx Platform<br />
-                Haldia Health-Tech Campus, West Bengal 721657 • India<br />
-                Clinical Reg: WB-MED-2026-8419 • SAC: ${escape(sacCode)} • GST: Exempt Clinical Care
-              </div>
-            </div>
-            <div class="inv-meta">
-              <div class="paid-stamp">PAID &amp; VERIFIED</div>
-              <div style="font-size:15px;font-weight:800;">TAX &amp; CLINICAL INVOICE</div>
-              <div><strong>Invoice No:</strong> ${escape(rec.invoiceNo)}</div>
-              <div><strong>Issued:</strong> ${escape(formattedDate)} at ${escape(formattedTime)}</div>
-              <div><strong>Currency:</strong> INR (₹)</div>
-            </div>
-          </div>
-
-          <div class="body">
-            <div class="parties">
-              <div class="card">
-                <div class="card-title">Billed From (Provider)</div>
-                <div><strong>MedCo Healthcare Systems</strong></div>
-                <div>Patient Billing &amp; Telehealth Controller</div>
-                <div>Helpline: +91-1800-108-MEDCO</div>
-                <div>Admin Email: ${escape(OWNER_ADMIN_EMAIL)}</div>
-              </div>
-              <div class="card">
-                <div class="card-title">Billed To (Patient / Payer)</div>
-                <div><strong>${escape(rec.patientName || 'MedCo Patient')}</strong></div>
-                <div>Email Receipt: ${escape(rec.email || 'patient@medco.in')}</div>
-                <div>Account Ref: ${escape(rec.patientId || 'Verified Portal Member')}</div>
-                <div>Owner Audit Copy: ${escape(OWNER_ADMIN_EMAIL)}</div>
-              </div>
-            </div>
-
-            <div class="txn-grid">
-              <div class="txn-box">
-                <div class="txn-lbl">Order ID</div>
-                <div class="txn-val">${escape(rec.orderId)}</div>
-              </div>
-              <div class="txn-box">
-                <div class="txn-lbl">Transaction / Auth ID</div>
-                <div class="txn-val">${escape(rec.paymentId)}</div>
-              </div>
-              <div class="txn-box">
-                <div class="txn-lbl">Payment Method</div>
-                <div class="txn-val">${escape(rec.paymentDetail || rec.method || 'UPI')}</div>
-              </div>
-              <div class="txn-box">
-                <div class="txn-lbl">Security Status</div>
-                <div class="txn-val" style="color:#059669;">HMAC-SHA256 Verified</div>
-              </div>
-            </div>
-
-            <table>
-              <thead>
-                <tr>
-                  <th style="width:32px;">#</th>
-                  <th>Clinical Service / Telemetry Package &amp; Scope</th>
-                  <th>SAC</th>
-                  <th>Validity</th>
-                  <th class="num">Base Rate</th>
-                  <th class="num">Discount</th>
-                  <th class="num">Total (INR)</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>01</td>
-                  <td>
-                    <div class="item-title">${escape(rec.description)}</div>
-                    <div class="item-desc">Category: ${escape(rec.category || 'Clinical Healthcare')} • ${escape(serviceScope)}</div>
-                  </td>
-                  <td>${escape(sacCode)}</td>
-                  <td>${escape(durationLabel)}</td>
-                  <td class="num">₹${baseAmount.toFixed(2)}</td>
-                  <td class="num">${discountAmount > 0 ? `-₹${discountAmount.toFixed(2)}` : '₹0.00'}</td>
-                  <td class="num"><strong>₹${netAmount.toFixed(2)}</strong></td>
-                </tr>
-              </tbody>
-            </table>
-
-            <div class="summary-wrap">
-              <div>
-                <div class="mail-box">
-                  <strong>Dual Email Confirmation Dispatched</strong><br />
-                  • Patient Receipt Sent To: <strong>${escape(rec.email)}</strong><br />
-                  • Platform Owner Copy Sent To: <strong>${escape(OWNER_ADMIN_EMAIL)}</strong><br />
-                  • Signature Hash: <code style="font-size:10.5px;">${sigPreview}</code>
-                </div>
-                <div class="words">Amount in Words: ${escape(amountToWordsInr(netAmount))}</div>
-              </div>
-
-              <div class="totals">
-                <div class="tot-row"><span>Service Subtotal</span><span>₹${baseAmount.toFixed(2)}</span></div>
-                <div class="tot-row"><span>Promo / Benefit${rec.promoCode ? ` (${escape(rec.promoCode)})` : ''}</span><span>${discountAmount > 0 ? `-₹${discountAmount.toFixed(2)}` : '₹0.00'}</span></div>
-                <div class="tot-row"><span>Platform &amp; Gateway Fee</span><span>₹0.00 (Waived)</span></div>
-                <div class="tot-row"><span>CGST / SGST (Medical Exempt)</span><span>₹0.00 (0%)</span></div>
-                <div class="tot-grand"><span>Total Paid</span><span>₹${netAmount.toFixed(2)}</span></div>
-              </div>
-            </div>
-
-            <div class="sign-row">
-              <div style="max-width:460px;line-height:1.55;">
-                <strong>Terms &amp; Clinical Notes:</strong><br />
-                1. Healthcare &amp; diagnostic consultations qualify under GST exemption Notification No. 12/2017.<br />
-                2. This is a cryptographically verified electronic invoice; no physical signature required.<br />
-                3. For emergency medical assistance in India, immediately dial <strong>112 / 108</strong>.
-              </div>
-              <div class="sign-box">
-                <div style="font-family:Georgia,serif;font-style:italic;font-size:15px;color:#0f766e;margin-bottom:4px;">MedCo Digital Seal</div>
-                <div class="sign-title">Authorized Billing Controller</div>
-                <div>MedCo Smart Healthcare Platform</div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <script>window.print();</script>
-      </body>
-    </html>
-  `);
-  win.document.close();
+function printPaymentReceipt(rec, onToast = null) {
+  return downloadReceiptPDF(rec, null, onToast);
 }
 
 export default function PaymentsPortalView({
@@ -461,8 +254,11 @@ export default function PaymentsPortalView({
             </div>
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <button type="button" className="medco-btn-secondary" style={{ padding: '7px 12px', fontSize: '12px' }} onClick={() => printPaymentReceipt(recentConfirmed)}>
+            <button type="button" className="medco-btn-secondary" style={{ padding: '7px 12px', fontSize: '12px' }} onClick={() => printPaymentReceipt(recentConfirmed, onToast)}>
               <DownloadIcon size={14} /> Download PDF
+            </button>
+            <button type="button" className="medco-btn-login" style={{ padding: '7px 12px', fontSize: '12px' }} onClick={() => printOfficialReceipt(recentConfirmed, null, onToast)}>
+              Print Invoice
             </button>
             {onResendReceipt && (
               <button type="button" className="medco-btn-primary" style={{ padding: '7px 12px', fontSize: '12px' }} onClick={() => onResendReceipt(recentConfirmed)}>
@@ -666,9 +462,17 @@ export default function PaymentsPortalView({
                       type="button"
                       className="medco-btn-secondary"
                       style={{ padding: '6px 12px', fontSize: '12px' }}
-                      onClick={() => printPaymentReceipt(pay)}
+                      onClick={() => printPaymentReceipt(pay, onToast)}
                     >
                       <DownloadIcon size={14} /> Download Receipt PDF
+                    </button>
+                    <button
+                      type="button"
+                      className="medco-btn-login"
+                      style={{ padding: '6px 11px', fontSize: '12px' }}
+                      onClick={() => printOfficialReceipt(pay, null, onToast)}
+                    >
+                      Print
                     </button>
                     {onResendReceipt && (
                       <button

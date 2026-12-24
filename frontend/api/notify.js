@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const { buildReceiptEmailHtml, buildReceiptPdfBuffer, normalizeReceiptData } = require('./receiptService');
 
 const OWNER_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'kumarishav1456@gmail.com').trim().toLowerCase();
 
@@ -78,6 +79,7 @@ module.exports = async function handler(req, res) {
     bodyLines = null,
     highlights = [],
     otpCode = null,
+    receiptData = null,
     includeOwner = true
   } = req.body || {};
   const cleanSubject = String(subject || '').trim();
@@ -121,6 +123,16 @@ module.exports = async function handler(req, res) {
   });
 
   const resolvedBodyLines = Array.isArray(bodyLines) && bodyLines.length > 0 ? bodyLines : [summary || cleanSubject];
+  const normalizedReceipt = receiptData ? normalizeReceiptData(receiptData) : null;
+  const pdfAttachment = normalizedReceipt
+    ? [
+        {
+          filename: `MedCo-Receipt-${String(normalizedReceipt.invoiceNo || 'INVOICE').replace(/[^A-Za-z0-9_-]/g, '')}.pdf`,
+          content: buildReceiptPdfBuffer(normalizedReceipt),
+          contentType: 'application/pdf'
+        }
+      ]
+    : undefined;
   const sent = [];
   const errors = [];
   for (const r of recipients) {
@@ -128,13 +140,15 @@ module.exports = async function handler(req, res) {
     const mailHighlights = r.isOwnerCopy && isValidEmail(cleanUser)
       ? [{ label: 'User Email', value: cleanUser }, ...highlights]
       : highlights;
-    const html = buildHtml({
-      title: title || cleanSubject,
-      preheader: r.isOwnerCopy ? `Admin Copy • ${preheader || eventType}` : (preheader || eventType),
-      bodyLines: resolvedBodyLines,
-      highlights: mailHighlights,
-      otpCode
-    });
+    const html = normalizedReceipt
+      ? buildReceiptEmailHtml(normalizedReceipt, { isOwnerCopy: r.isOwnerCopy })
+      : buildHtml({
+          title: title || cleanSubject,
+          preheader: r.isOwnerCopy ? `Admin Copy • ${preheader || eventType}` : (preheader || eventType),
+          bodyLines: resolvedBodyLines,
+          highlights: mailHighlights,
+          otpCode
+        });
     const text = `${title || cleanSubject}\n\n${resolvedBodyLines.join('\n')}\n\n${mailHighlights.map((h) => `${h.label}: ${h.value}`).join('\n')}`;
 
     try {
@@ -143,7 +157,8 @@ module.exports = async function handler(req, res) {
         to: r.to,
         subject: mailSubject,
         text,
-        html
+        html,
+        ...(pdfAttachment ? { attachments: pdfAttachment } : {})
       });
       sent.push({ to: r.to, messageId: info.messageId, status: 'sent' });
     } catch (err) {

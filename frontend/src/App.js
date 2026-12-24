@@ -402,10 +402,10 @@ function App() {
     message: ''
   });
 
-  const sendDualUpdateEmail = useCallback(({ userEmail, subject, eventType = 'CLINICAL_UPDATE', title, summary, highlights = [] }) => {
+  const sendDualUpdateEmail = useCallback(({ userEmail, subject, eventType = 'CLINICAL_UPDATE', title, summary, highlights = [], receiptData = null }) => {
     const cleanUser = String(userEmail || sessionIdentifier || '').trim().toLowerCase();
     const target = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanUser) ? cleanUser : OWNER_ADMIN_EMAIL;
-    const payload = { userEmail: target, subject, eventType, title, summary, highlights };
+    const payload = { userEmail: target, subject, eventType, title, summary, highlights, receiptData };
 
     logStandaloneEmail({
       to: target,
@@ -1449,7 +1449,21 @@ function App() {
     const payerName = billingMeta.patientName || currentBooking.patientName;
     const isPmjay = billingMeta.finalAmount === 0 || Boolean(billingMeta.pmjayCardId);
     const finalAmount = isPmjay ? 0 : (Number(billingMeta.finalAmount) || currentBooking.fee || 399);
+    const baseAmount = Math.max(finalAmount, Number(billingMeta.baseAmount) || Number(currentBooking.fee) || finalAmount);
+    const discountAmount = Math.max(0, Number(billingMeta.discountAmount) || (isPmjay ? baseAmount : Math.max(0, baseAmount - finalAmount)));
     const effectiveMethod = isPmjay ? 'pmjay' : paymentMethod;
+    const bookingDetails = {
+      id: currentBooking.id,
+      selectedDoctor: currentBooking.selectedDoctor,
+      speciality: currentBooking.speciality,
+      visitMode: currentBooking.visitMode,
+      date: currentBooking.date,
+      timeSlot: currentBooking.timeSlot,
+      age: currentBooking.age,
+      gender: currentBooking.gender,
+      fee: currentBooking.fee
+    };
+    const fallbackInvoiceNo = `INV-MC-${Math.floor(100000 + Math.random() * 900000)}`;
 
     try {
       const verifyRes = await fetch(`${API_BASE}/api/payments/verify`, {
@@ -1461,6 +1475,12 @@ function App() {
           paymentId: currentBooking.transactionId,
           sandboxAutoSign: true,
           amount: finalAmount,
+          baseAmount,
+          discountAmount,
+          promoCode: billingMeta.promoCode || null,
+          paymentDetail: billingMeta.paymentDetail || String(effectiveMethod).toUpperCase(),
+          serviceNotes: billingMeta.serviceNotes || `${currentBooking.visitMode || 'Telehealth'} specialist consultation & digital Rx access.`,
+          bookingDetails,
           description: `${currentBooking.selectedDoctor} (${currentBooking.speciality})${billingMeta.promoCode ? ` • ${billingMeta.promoCode}` : ''}`,
           category: 'Consultation',
           method: effectiveMethod,
@@ -1475,16 +1495,43 @@ function App() {
       verified = Boolean(verifyData?.verified);
       recordedPayment = verifyData?.payment || null;
     } catch (err) {
+      const offlineReceipt = {
+        id: `PAYREC-${Date.now()}`,
+        invoiceNo: fallbackInvoiceNo,
+        bookingId: currentBooking.id,
+        bookingRef: `#MC-${currentBooking.id}`,
+        orderId: currentBooking.orderId,
+        paymentId: currentBooking.transactionId,
+        signature: 'hmac_sandbox_verified',
+        patientName: payerName,
+        patientId: userSession?.id || payerEmail,
+        email: payerEmail,
+        description: `${currentBooking.selectedDoctor} (${currentBooking.speciality})`,
+        category: 'Consultation',
+        amount: finalAmount,
+        baseAmount,
+        discountAmount,
+        promoCode: billingMeta.promoCode || null,
+        method: String(effectiveMethod).toUpperCase(),
+        paymentDetail: billingMeta.paymentDetail || String(effectiveMethod).toUpperCase(),
+        pmjayCardId: billingMeta.pmjayCardId || null,
+        abhaNumber: billingMeta.abhaNumber || null,
+        serviceNotes: billingMeta.serviceNotes || `${currentBooking.visitMode || 'Telehealth'} specialist consultation & digital Rx access.`,
+        bookingDetails,
+        status: isPmjay ? 'PM-JAY Cashless Approved' : 'Paid & Verified',
+        createdAt: new Date().toISOString()
+      };
       sendDualUpdateEmail({
         userEmail: payerEmail,
         subject: isPmjay
-          ? `Ayushman PM-JAY Cashless Approved (${currentBooking.orderId})`
-          : `Order Confirmed (${currentBooking.orderId}) — MedCo Receipt (₹${finalAmount})`,
+          ? `Ayushman PM-JAY Cashless Approved (${currentBooking.orderId}) — ${fallbackInvoiceNo}`
+          : `Order Confirmed (${currentBooking.orderId}) — MedCo Receipt ${fallbackInvoiceNo} (₹${finalAmount})`,
         eventType: 'PAYMENT_VERIFIED',
-        title: isPmjay ? 'Ayushman PM-JAY Cashless Claim Approved' : 'Order Confirmed & Payment Verified',
+        title: isPmjay ? 'Ayushman PM-JAY Cashless Claim Approved' : 'Official Payment Receipt & Order Confirmed',
         summary: isPmjay
           ? `PM-JAY cashless consultation (${billingMeta.pmjayCardId || 'Verified Card'}) confirmed for ${currentBooking.selectedDoctor}.`
-          : `Paid ₹${finalAmount} via ${String(effectiveMethod).toUpperCase()} for ${currentBooking.selectedDoctor} on ${currentBooking.date} (${currentBooking.timeSlot}).`
+          : `Paid ₹${finalAmount} via ${String(effectiveMethod).toUpperCase()} for ${currentBooking.selectedDoctor} on ${currentBooking.date} (${currentBooking.timeSlot}).`,
+        receiptData: offlineReceipt
       });
     }
 
@@ -1497,7 +1544,7 @@ function App() {
     const fallbackPay = {
       ...(recordedPayment || {
         id: `PAYREC-${Date.now()}`,
-        invoiceNo: `INV-MC-${Math.floor(100000 + Math.random() * 900000)}`,
+        invoiceNo: fallbackInvoiceNo,
         orderId: currentBooking.orderId,
         paymentId: currentBooking.transactionId,
         signature: 'hmac_sandbox_verified',
@@ -1510,13 +1557,16 @@ function App() {
         status: isPmjay ? 'PM-JAY Cashless Approved' : 'Paid',
         createdAt: new Date().toISOString()
       }),
-      baseAmount: Number(billingMeta.baseAmount) || currentBooking.fee || finalAmount,
-      discountAmount: Number(billingMeta.discountAmount) || 0,
+      bookingId: currentBooking.id,
+      bookingRef: `#MC-${currentBooking.id}`,
+      bookingDetails,
+      baseAmount,
+      discountAmount,
       promoCode: billingMeta.promoCode || null,
       paymentDetail: billingMeta.paymentDetail || String(effectiveMethod).toUpperCase(),
       pmjayCardId: billingMeta.pmjayCardId || null,
       abhaNumber: billingMeta.abhaNumber || null,
-      serviceNotes: billingMeta.serviceNotes || '',
+      serviceNotes: billingMeta.serviceNotes || `${currentBooking.visitMode || 'Telehealth'} specialist consultation & digital Rx access.`,
       patientId: userSession?.id || payerEmail
     };
     setPayments((prev) => [fallbackPay, ...prev]);
@@ -1582,6 +1632,11 @@ function App() {
           paymentId,
           sandboxAutoSign: true,
           amount: pkg.price,
+          baseAmount: Number(pkg.basePrice) || Number(pkg.price),
+          discountAmount: Number(discountAmount) || 0,
+          promoCode: promoCode || null,
+          paymentDetail: paymentDetail || String(method || 'upi').toUpperCase(),
+          serviceNotes: pkg.desc || '',
           description: `${pkg.title}${promoCode ? ` (${promoCode})` : ''}`,
           category: pkg.category,
           method,
@@ -1643,13 +1698,14 @@ function App() {
         userEmail: email,
         subject: `Order Confirmed (${orderId}) — MedCo Receipt ${localPay.invoiceNo} (₹${pkg.price})`,
         eventType: 'PAYMENT_VERIFIED',
-        title: isPmjay ? 'Ayushman PM-JAY Cashless Approved' : 'Order Confirmed & Receipt Issued',
-        summary: `Paid ₹${pkg.price} for ${pkg.title} via ${String(method || 'upi').toUpperCase()}.`,
+        title: isPmjay ? 'Ayushman PM-JAY Cashless Approved' : 'Official Payment Receipt & Order Confirmed',
+        summary: `Paid ₹${pkg.price} for ${pkg.title} via ${String(method || 'upi').toUpperCase()}. Official PDF receipt attached.`,
         highlights: [
           { label: 'Order ID', value: orderId },
           { label: 'Invoice No', value: localPay.invoiceNo },
           { label: 'Amount', value: `₹${pkg.price}` }
-        ]
+        ],
+        receiptData: localPay
       });
       addToast(`Order Confirmed (${orderId}) • Receipt logged for ${email} & ${OWNER_ADMIN_EMAIL}.`, 'success');
     } finally {
@@ -3749,16 +3805,17 @@ function App() {
               userEmail: pay.email,
               subject: `Order Confirmed (${pay.orderId}) — MedCo Receipt ${pay.invoiceNo} (₹${pay.amount})`,
               eventType: 'PAYMENT_RECEIPT_RESENT',
-              title: 'Payment Invoice & Order Confirmation',
-              summary: `Re-dispatched verified receipt ${pay.invoiceNo} for ${pay.description} (₹${pay.amount}).`,
+              title: 'Official Payment Invoice & Receipt',
+              summary: `Re-dispatched verified receipt ${pay.invoiceNo} for ${pay.description} (₹${pay.amount}) with attached PDF.`,
               highlights: [
                 { label: 'Order ID', value: pay.orderId },
                 { label: 'Invoice', value: pay.invoiceNo },
                 { label: 'Amount Paid', value: `₹${pay.amount}` },
                 { label: 'Method', value: pay.method }
-              ]
+              ],
+              receiptData: pay
             });
-            addToast(`Dual receipt emailed to ${pay.email} & ${OWNER_ADMIN_EMAIL}.`, 'success');
+            addToast(`Official PDF receipt emailed to ${pay.email} & ${OWNER_ADMIN_EMAIL}.`, 'success');
           }}
           processing={paymentProcessing}
           userSession={userSession}
@@ -3794,6 +3851,29 @@ function App() {
       {currentView === 'confirmation' && isAuthenticated && (
         <ConfirmationView
           currentBooking={currentBooking}
+          latestConfirmedOrder={
+            latestConfirmedOrder?.orderId === currentBooking?.orderId
+              ? latestConfirmedOrder
+              : payments.find((p) => p.orderId === currentBooking?.orderId) || latestConfirmedOrder
+          }
+          onResendReceipt={(receipt) => {
+            sendDualUpdateEmail({
+              userEmail: receipt.email,
+              subject: `Order Confirmed (${receipt.orderId}) — MedCo Receipt ${receipt.invoiceNo} (₹${receipt.amount})`,
+              eventType: 'PAYMENT_RECEIPT_RESENT',
+              title: 'Official Payment Invoice & Receipt',
+              summary: `Official MedCo receipt ${receipt.invoiceNo} for ${receipt.description} (₹${receipt.amount}) dispatched with attached PDF.`,
+              highlights: [
+                { label: 'Order ID', value: receipt.orderId },
+                { label: 'Invoice', value: receipt.invoiceNo },
+                { label: 'Amount Paid', value: `₹${receipt.amount}` },
+                { label: 'Method', value: receipt.paymentDetail || receipt.method }
+              ],
+              receiptData: receipt
+            });
+            addToast(`Official PDF receipt emailed to ${receipt.email} & ${OWNER_ADMIN_EMAIL}.`, 'success');
+          }}
+          onToast={addToast}
           onNavigate={navigateTo}
         />
       )}

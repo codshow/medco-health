@@ -10,6 +10,8 @@ import {
   parseBloodPressurePacket
 } from './utils/smartwatchTelemetry';
 import { analyzeSymptomsLocally } from './utils/symptomTriage';
+import { buildReceiptPdfBytes, downloadReceiptPDF } from './utils/receiptGenerator';
+import { ConfirmationView } from './components/BookingViews';
 
 beforeAll(() => {
   window.scrollTo = jest.fn();
@@ -482,4 +484,73 @@ test('records Telemetry Snapshot Log at 1 log per second up to 60 logs for 1 min
   } finally {
     jest.useRealTimers();
   }
+});
+
+test('renders full Official Tax & Clinical Receipt on Confirmation screen and downloads real PDF binary', () => {
+  const booking = {
+    id: '1798084704475',
+    orderId: 'order_911a0922734ed82f',
+    transactionId: 'pay_8jpcpejutr',
+    patientName: 'Rishav Kumar',
+    age: 24,
+    gender: 'Male',
+    selectedDoctor: 'Dr. Shailesh Singla',
+    speciality: 'General Physician',
+    visitMode: 'Video Telehealth',
+    date: '2026-12-24',
+    timeSlot: '10:00 AM - 10:30 AM',
+    contact: 'kumarishav14562@gmail.com',
+    fee: 399
+  };
+
+  const pdfBytes = buildReceiptPdfBytes({ invoiceNo: 'INV-MC-911888', amount: 399, email: 'kumarishav14562@gmail.com' }, booking);
+  const pdfText = Buffer.from(pdfBytes).toString('utf8');
+  expect(pdfText.startsWith('%PDF-1.4')).toBe(true);
+  expect(pdfText).toContain('%%EOF');
+  expect(pdfText).toContain('INV-MC-911888');
+  expect(pdfText).toContain('Dr. Shailesh Singla');
+  expect(pdfText).toContain('kumarishav1456@gmail.com');
+
+  const onResend = jest.fn();
+  const onToast = jest.fn();
+  render(
+    <ConfirmationView
+      currentBooking={booking}
+      latestConfirmedOrder={{
+        invoiceNo: 'INV-MC-911888',
+        orderId: booking.orderId,
+        paymentId: booking.transactionId,
+        amount: 399,
+        baseAmount: 399,
+        method: 'UPI',
+        email: booking.contact,
+        patientName: booking.patientName
+      }}
+      onResendReceipt={onResend}
+      onToast={onToast}
+      onNavigate={jest.fn()}
+    />
+  );
+
+  expect(screen.getByText(/TAX & CLINICAL INVOICE/i)).toBeInTheDocument();
+  expect(screen.getByText(/INV-MC-911888/i)).toBeInTheDocument();
+  expect(screen.getAllByText(/Dr\. Shailesh Singla/i).length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByText(/Rupees Three Hundred Ninety Nine Only/i)).toBeInTheDocument();
+
+  const origCreateObj = URL.createObjectURL;
+  const origRevokeObj = URL.revokeObjectURL;
+  URL.createObjectURL = jest.fn(() => 'blob:medco-receipt');
+  URL.revokeObjectURL = jest.fn();
+  try {
+    fireEvent.click(screen.getByRole('button', { name: /Download Receipt \(PDF\)/i }));
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    expect(onToast).toHaveBeenCalledWith(expect.stringContaining('INV-MC-911888.pdf'), 'success');
+    expect(downloadReceiptPDF({ invoiceNo: 'INV-MC-911888' }, booking)).toBe(true);
+  } finally {
+    URL.createObjectURL = origCreateObj;
+    URL.revokeObjectURL = origRevokeObj;
+  }
+
+  fireEvent.click(screen.getByRole('button', { name: /Email Receipt to Both/i }));
+  expect(onResend).toHaveBeenCalledTimes(1);
 });

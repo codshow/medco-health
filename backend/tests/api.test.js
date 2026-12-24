@@ -8,6 +8,7 @@ const http = require('node:http');
 const { PassThrough } = require('node:stream');
 const { createApp } = require('../server');
 const { generatePaymentSignature } = require('../security');
+const { buildReceiptPdfBuffer, buildReceiptEmailHtml } = require('../receiptService');
 
 function requestApp(app, method, urlPath, { headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
@@ -368,6 +369,17 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'GET_IN_TOUCH' && m.to === 'shivam@example.com'));
     assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'GET_IN_TOUCH' && m.to === 'kumarishav1456@gmail.com'));
     assert.ok(overviewRes.json.emailLogs.some((m) => m.eventType === 'ADMIN_UPDATE'));
+
+    // Verify official PDF & HTML receipt generation
+    const pdfBuf = buildReceiptPdfBuffer(verifyWithReceipt.json.payment);
+    const pdfStr = pdfBuf.toString('utf8');
+    assert.ok(pdfStr.startsWith('%PDF-1.4'));
+    assert.ok(pdfStr.includes('%%EOF'));
+    assert.ok(pdfStr.includes(verifyWithReceipt.json.payment.invoiceNo));
+    assert.ok(pdfStr.includes('kumarishav1456@gmail.com'));
+    const receiptHtml = buildReceiptEmailHtml(verifyWithReceipt.json.payment);
+    assert.ok(receiptHtml.includes('Official Payment Receipt'));
+    assert.ok(receiptHtml.includes('MedCo-Receipt-'));
 
     // 13. Verify persistence across fresh server boot
     const { app: appReloaded } = await createApp({ dbFile });
