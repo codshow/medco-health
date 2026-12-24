@@ -209,10 +209,16 @@ export default function VitalsDashboard({
   onTriggerSOS,
   onToast
 }) {
+  const hrVal = typeof vitals?.heartRate === 'number' && Number.isFinite(vitals.heartRate) ? vitals.heartRate : null;
+  const sysVal = typeof vitals?.systolic === 'number' && Number.isFinite(vitals.systolic) ? vitals.systolic : null;
+  const diaVal = typeof vitals?.diastolic === 'number' && Number.isFinite(vitals.diastolic) ? vitals.diastolic : null;
+  const spo2Val = typeof vitals?.spo2 === 'number' && Number.isFinite(vitals.spo2) ? vitals.spo2 : null;
+  const stepsVal = typeof vitals?.steps === 'number' && Number.isFinite(vitals.steps) ? vitals.steps : 0;
+
   const hasTelemetry = watchStatus.connected || watchStatus.disconnectedNotice || watchStatus.source === 'webhook';
   const alertInfo = hasTelemetry ? evaluateVitalsAlert(vitals, customThresholds) : { isAbnormal: false, reasons: [], severity: 'normal', recommendedDept: null };
-  const insights = computeWearableInsights(vitals);
-  const sevenDay = computeSevenDaySummary(vitalsHistory, vitals);
+  const insights = computeWearableInsights({ ...vitals, heartRate: hrVal ?? 72, systolic: sysVal ?? 120, diastolic: diaVal ?? 78, spo2: spo2Val ?? 98, steps: stepsVal });
+  const sevenDay = computeSevenDaySummary(vitalsHistory, { ...vitals, heartRate: hrVal ?? 72, systolic: sysVal ?? 120, diastolic: diaVal ?? 78, steps: stepsVal });
   const lastSyncStr = hasTelemetry && vitals?.timestamp ? new Date(vitals.timestamp).toLocaleTimeString() : 'Not synced';
   const escalated = consecutiveAlerts >= 3;
   const isLocalApi = !apiBase || /localhost|127\.0\.0\.1/.test(apiBase);
@@ -321,6 +327,10 @@ export default function VitalsDashboard({
           </strong>
         </div>
         <div><span style={{ color: 'var(--text-muted)' }}>Battery:</span> <strong>{hasTelemetry && vitals.battery ? `${vitals.battery}%` : '--'}</strong></div>
+        <div><span style={{ color: 'var(--text-muted)' }}>Packets:</span> <strong>{watchStatus.packetCount || 0}</strong></div>
+        {watchStatus.subscribedSensors?.length > 0 && (
+          <div><span style={{ color: 'var(--text-muted)' }}>GATT:</span> <strong>{watchStatus.subscribedSensors.join(', ')}</strong></div>
+        )}
         <div><span style={{ color: 'var(--text-muted)' }}>Last Synced:</span> <strong>{lastSyncStr}</strong></div>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: 'var(--bg-accent)', fontWeight: 700 }}>
           <LockIcon size={13} /> Read-Only Clinical Telemetry
@@ -415,46 +425,46 @@ export default function VitalsDashboard({
 
       {/* Telemetry Pods */}
       <div className="vitals-3d-scene tabular-nums">
-        <div className={`vitals-3d-pod ${hasTelemetry && (vitals.heartRate > (customThresholds?.hrHigh || 110) || vitals.heartRate < (customThresholds?.hrLow || 50)) ? 'pod-alert' : ''}`}>
+        <div className={`vitals-3d-pod ${hasTelemetry && hrVal !== null && (hrVal > (customThresholds?.hrHigh || 110) || hrVal < (customThresholds?.hrLow || 50)) ? 'pod-alert' : ''}`}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
             <span style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
               <HeartPulseIcon size={15} /> Heart Rate (0x180D)
             </span>
-            <span className={`medco-pulse-dot ${hasTelemetry && vitals.heartRate > (customThresholds?.hrHigh || 110) ? 'alert' : ''}`} style={{ opacity: watchStatus.connected ? 1 : 0.3, animation: watchStatus.connected ? undefined : 'none' }} />
+            <span className={`medco-pulse-dot ${hasTelemetry && hrVal !== null && hrVal > (customThresholds?.hrHigh || 110) ? 'alert' : ''}`} style={{ opacity: watchStatus.connected && hrVal !== null ? 1 : 0.3, animation: watchStatus.connected && hrVal !== null ? undefined : 'none' }} />
           </div>
-          <div style={{ fontSize: '38px', fontWeight: 800, color: hasTelemetry ? 'var(--text-heading)' : 'var(--text-muted)', lineHeight: 1.1 }}>
-            {hasTelemetry ? vitals.heartRate : '--'} <span style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-muted)' }}>bpm</span>
+          <div style={{ fontSize: '38px', fontWeight: 800, color: hasTelemetry && hrVal !== null ? 'var(--text-heading)' : 'var(--text-muted)', lineHeight: 1.1 }}>
+            {hasTelemetry && hrVal !== null ? hrVal : '--'} <span style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-muted)' }}>bpm</span>
           </div>
-          <div style={{ marginTop: '12px', fontSize: '12.5px', fontWeight: 600, color: hasTelemetry ? insights.hrZone.color : 'var(--text-muted)' }}>
-            {!hasTelemetry ? 'Awaiting smartwatch pairing' : vitals.heartRate > (customThresholds?.hrHigh || 110) ? 'Threshold exceeded' : `Zone: ${insights.hrZone.label}`}
+          <div style={{ marginTop: '12px', fontSize: '12.5px', fontWeight: 600, color: hasTelemetry && hrVal !== null ? insights.hrZone.color : 'var(--text-muted)' }}>
+            {!hasTelemetry ? 'Awaiting smartwatch pairing' : hrVal === null ? 'Waiting for HR BLE packet...' : hrVal > (customThresholds?.hrHigh || 110) ? 'Threshold exceeded' : `Zone: ${insights.hrZone.label}`}
           </div>
         </div>
 
-        <div className={`vitals-3d-pod ${hasTelemetry && (vitals.systolic > (customThresholds?.sysHigh || 140) || vitals.diastolic > (customThresholds?.diaHigh || 90)) ? 'pod-alert' : ''}`}>
+        <div className={`vitals-3d-pod ${hasTelemetry && ((sysVal !== null && sysVal > (customThresholds?.sysHigh || 140)) || (diaVal !== null && diaVal > (customThresholds?.diaHigh || 90))) ? 'pod-alert' : ''}`}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
             <span style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
               <DropletIcon size={15} /> Blood Pressure (0x1810)
             </span>
           </div>
-          <div style={{ fontSize: '38px', fontWeight: 800, color: hasTelemetry ? 'var(--text-heading)' : 'var(--text-muted)', lineHeight: 1.1 }}>
-            {hasTelemetry ? `${vitals.systolic}/${vitals.diastolic}` : '--/--'} <span style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-muted)' }}>mmHg</span>
+          <div style={{ fontSize: '38px', fontWeight: 800, color: hasTelemetry && sysVal !== null && diaVal !== null ? 'var(--text-heading)' : 'var(--text-muted)', lineHeight: 1.1 }}>
+            {hasTelemetry && sysVal !== null && diaVal !== null ? `${sysVal}/${diaVal}` : '--/--'} <span style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-muted)' }}>mmHg</span>
           </div>
-          <div style={{ marginTop: '12px', fontSize: '12.5px', fontWeight: 600, color: !hasTelemetry ? 'var(--text-muted)' : (vitals.systolic > (customThresholds?.sysHigh || 140) || vitals.diastolic > (customThresholds?.diaHigh || 90) ? '#dc2626' : 'var(--bg-accent)') }}>
-            {!hasTelemetry ? 'Awaiting smartwatch pairing' : (vitals.systolic > (customThresholds?.sysHigh || 140) || vitals.diastolic > (customThresholds?.diaHigh || 90) ? 'Elevated arterial pressure' : `MAP ${insights.mapMmHg} mmHg • PP ${insights.pulsePressure}`)}
+          <div style={{ marginTop: '12px', fontSize: '12.5px', fontWeight: 600, color: !hasTelemetry || sysVal === null ? 'var(--text-muted)' : ((sysVal > (customThresholds?.sysHigh || 140) || diaVal > (customThresholds?.diaHigh || 90)) ? '#dc2626' : 'var(--bg-accent)') }}>
+            {!hasTelemetry ? 'Awaiting smartwatch pairing' : sysVal === null ? 'Not exposed by BLE watch (use Webhook / Da Fit)' : ((sysVal > (customThresholds?.sysHigh || 140) || diaVal > (customThresholds?.diaHigh || 90)) ? 'Elevated arterial pressure' : `MAP ${insights.mapMmHg} mmHg • PP ${insights.pulsePressure}`)}
           </div>
         </div>
 
-        <div className={`vitals-3d-pod ${hasTelemetry && vitals.spo2 < (customThresholds?.spo2Low || 94) ? 'pod-alert' : ''}`}>
+        <div className={`vitals-3d-pod ${hasTelemetry && spo2Val !== null && spo2Val < (customThresholds?.spo2Low || 94) ? 'pod-alert' : ''}`}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
             <span style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
               <ActivityIcon size={15} /> SpO2 &amp; Daily Activity
             </span>
           </div>
-          <div style={{ fontSize: '38px', fontWeight: 800, color: hasTelemetry ? 'var(--text-heading)' : 'var(--text-muted)', lineHeight: 1.1 }}>
-            {hasTelemetry ? `${vitals.spo2}%` : '--%'} <span style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-muted)' }}>SpO2</span>
+          <div style={{ fontSize: '38px', fontWeight: 800, color: hasTelemetry && spo2Val !== null ? 'var(--text-heading)' : 'var(--text-muted)', lineHeight: 1.1 }}>
+            {hasTelemetry && spo2Val !== null ? `${spo2Val}%` : '--%'} <span style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-muted)' }}>SpO2</span>
           </div>
           <div style={{ marginTop: '10px', fontSize: '12.5px', color: hasTelemetry ? 'var(--text-secondary)' : 'var(--text-muted)', fontWeight: 600 }}>
-            {hasTelemetry ? `${vitals.steps.toLocaleString()} steps (${insights.distanceKm} km • ${insights.caloriesKcal} kcal)` : '0 steps synced today'}
+            {hasTelemetry ? `${stepsVal.toLocaleString()} steps (${insights.distanceKm} km • ${insights.caloriesKcal} kcal)` : '0 steps synced today'}
           </div>
           <div style={{ marginTop: '8px', height: '5px', borderRadius: '9999px', background: 'var(--bg-subtle)', overflow: 'hidden' }} title={`Goal: ${insights.stepGoal.toLocaleString()} steps`}>
             <div style={{ width: `${hasTelemetry ? insights.stepGoalPct : 0}%`, height: '100%', background: 'var(--bg-accent)' }} />
@@ -463,7 +473,7 @@ export default function VitalsDashboard({
       </div>
 
       {/* Live PQRST ECG Waveform */}
-      <EcgWaveformCanvas heartRate={vitals.heartRate} isAbnormal={alertInfo.isAbnormal} isLive={watchStatus.connected} />
+      <EcgWaveformCanvas heartRate={hrVal || 72} isAbnormal={alertInfo.isAbnormal} isLive={watchStatus.connected && hrVal !== null} />
 
       {/* Sparklines & Sleep/HRV Recovery Score */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '18px', marginBottom: '20px' }}>

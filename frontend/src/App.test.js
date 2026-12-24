@@ -447,7 +447,7 @@ test('shows Session Timeout Warning after inactivity, allows Stay Signed In, and
   }
 });
 
-test('opens Scan & Connect Smartwatch discovery modal when Web Bluetooth is unavailable and connects CB-STELLR vitals cleanly', async () => {
+test('opens Live Phone Webhook Bridge modal when Web Bluetooth is unavailable and logs actual CB-STELLR wrist reading', async () => {
   render(<App />);
   fireEvent.click(screen.getByRole('button', { name: /Vitals & Watch/i }));
   completeDemoPatientLoginViaModal();
@@ -455,9 +455,10 @@ test('opens Scan & Connect Smartwatch discovery modal when Web Bluetooth is unav
   const bleBtn = await screen.findByRole('button', { name: /Connect Smartwatch \(BLE\)/i });
   fireEvent.click(bleBtn);
 
-  expect(await screen.findByText(/Scan & Connect Smartwatch/i)).toBeInTheDocument();
-  expect(await screen.findByText(/Crossbeats CB-STELLR \(Live Telemetry Stream\)/i, {}, { timeout: 2500 })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /^Sync Snapshot$/i }));
+  expect(await screen.findByText(/Connect Real Smartwatch or Phone Bridge/i)).toBeInTheDocument();
+  const manualBtn = await screen.findByRole('button', { name: /Log Actual Wrist Reading/i }, { timeout: 2500 });
+  fireEvent.click(manualBtn);
+  fireEvent.click(screen.getByRole('button', { name: /Save Wrist Reading/i }));
 
   expect(await screen.findByText(/Connected • Crossbeats CB-STELLR \(Da Fit\)/i)).toBeInTheDocument();
   expect(screen.getByText(/Lead II Live ECG Telemetry \(Synced @ 76 BPM\)/i)).toBeInTheDocument();

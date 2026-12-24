@@ -1401,25 +1401,30 @@ async function createApp({ dbFile } = {}) {
   });
 
   // External Wearable Webhook Bridge (Apple Shortcuts / Health Connect / IoT)
-  app.post('/api/integrations/wearable/webhook', async (req, res) => {
-    const token = req.headers['x-medco-webhook-token'] || req.query.token;
+  app.all('/api/integrations/wearable/webhook', async (req, res) => {
+    const token = req.headers['x-medco-webhook-token'] || req.query.token || req.body?.token;
     const profile = await db.findProfileByWebhookToken(token);
     if (!profile) {
       return res.status(401).json({ success: false, error: 'Invalid wearable webhook token.' });
     }
-    const { heartRate, systolic, diastolic, spo2, steps, battery, sleepHours, hrvMs, deviceName } = req.body || {};
+    const input = { ...(req.query || {}), ...(req.body || {}) };
+    const rawHr = input.heartRate ?? input.hr ?? input.bpm;
+    const rawSys = input.systolic ?? input.sys;
+    const rawDia = input.diastolic ?? input.dia;
+    const rawSpo2 = input.spo2 ?? input.oxygen;
+    const rawSteps = input.steps;
     const existing = await db.getVitals();
     const snapshot = {
-      heartRate: Number(heartRate) || existing.latest.heartRate,
-      systolic: Number(systolic) || existing.latest.systolic,
-      diastolic: Number(diastolic) || existing.latest.diastolic,
-      spo2: Number(spo2) || existing.latest.spo2,
-      steps: Number(steps) || existing.latest.steps,
-      battery: Number(battery) || 92,
-      sleepHours: sleepHours !== undefined ? Number(sleepHours) : (existing.latest.sleepHours || 7.4),
-      hrvMs: hrvMs !== undefined ? Number(hrvMs) : (existing.latest.hrvMs || 54),
+      heartRate: rawHr !== undefined && rawHr !== '' ? Number(rawHr) : existing.latest.heartRate,
+      systolic: rawSys !== undefined && rawSys !== '' ? Number(rawSys) : existing.latest.systolic,
+      diastolic: rawDia !== undefined && rawDia !== '' ? Number(rawDia) : existing.latest.diastolic,
+      spo2: rawSpo2 !== undefined && rawSpo2 !== '' ? Number(rawSpo2) : existing.latest.spo2,
+      steps: rawSteps !== undefined && rawSteps !== '' ? Number(rawSteps) : existing.latest.steps,
+      battery: input.battery !== undefined ? Number(input.battery) : 92,
+      sleepHours: input.sleepHours !== undefined ? Number(input.sleepHours) : (existing.latest.sleepHours || 7.4),
+      hrvMs: input.hrvMs !== undefined ? Number(input.hrvMs) : (existing.latest.hrvMs || 54),
       source: 'webhook',
-      deviceName: deviceName || `${profile.name}'s Companion Watch`,
+      deviceName: input.deviceName || `${profile.name}'s Companion Watch`,
       connected: true,
       ownerId: profile.ownerId,
       timestamp: new Date().toISOString()
