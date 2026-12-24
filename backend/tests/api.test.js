@@ -135,13 +135,31 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     });
     assert.equal(forbiddenDoc.status, 403);
 
-    // 4. Doctor login & authorized mutations
+    // 4. Doctor login & authorized mutations (seeded + custom registered doctor + OTP doctor)
     const docLoginRes = await requestApp(app, 'POST', '/api/doctor/login', {
       body: { email: 'doctor@medco.in', password: 'MedCo@2026' }
     });
     assert.equal(docLoginRes.status, 200);
     assert.equal(docLoginRes.json.doctor.role, 'doctor');
     const doctorToken = docLoginRes.json.token;
+
+    const customDocReg = await requestApp(app, 'POST', '/api/auth/register', {
+      body: { name: 'Dr. Mehta', identifier: 'drmehta@medco.in', password: 'Password123', role: 'doctor' }
+    });
+    assert.equal(customDocReg.status, 201);
+    assert.equal(customDocReg.json.role, 'doctor');
+
+    const customDocLogin = await requestApp(app, 'POST', '/api/doctor/login', {
+      body: { email: 'drmehta@medco.in', password: 'Password123' }
+    });
+    assert.equal(customDocLogin.status, 200);
+    assert.equal(customDocLogin.json.doctor.role, 'doctor');
+
+    const otpDocLogin = await requestApp(app, 'POST', '/api/auth/login', {
+      body: { identifier: 'dr.otp@medco.in', name: 'Dr. OTP', otp: '123456', method: 'otp', role: 'doctor' }
+    });
+    assert.equal(otpDocLogin.status, 200);
+    assert.equal(otpDocLogin.json.role, 'doctor');
 
     const statusUpdateRes = await requestApp(app, 'POST', '/api/doctor/status', {
       headers: { Authorization: `Bearer ${doctorToken}` },

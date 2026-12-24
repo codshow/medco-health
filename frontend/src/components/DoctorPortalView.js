@@ -27,7 +27,8 @@ export default function DoctorPortalView({
   onUpdateThresholds,
   onOpenAddPatient,
   onEditPatient,
-  onIssuePrescription
+  onIssuePrescription,
+  onOpenDoctorAuth
 }) {
   const [credForm, setCredForm] = useState({ email: '', password: '' });
   const [authError, setAuthError] = useState('');
@@ -56,27 +57,37 @@ export default function DoctorPortalView({
     e.preventDefault();
     setAuthError('');
     setAuthLoading(true);
+    const cleanEmail = credForm.email.trim().toLowerCase();
+    const isDemoDoctor = cleanEmail === 'doctor@medco.in' && credForm.password === 'MedCo@2026';
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 7000) : null;
     try {
       const res = await fetch(`${API_BASE}/api/doctor/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ email: credForm.email.trim(), password: credForm.password })
+        ...(controller ? { signal: controller.signal } : {}),
+        body: JSON.stringify({ email: cleanEmail, password: credForm.password })
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
+        if (isDemoDoctor) {
+          onDoctorLogin({ name: 'Dr. Sharma', email: 'doctor@medco.in', regId: 'NMC-IND-48291', token: null });
+          return;
+        }
         setAuthError(data.error || 'Invalid practitioner credentials.');
         setAuthLoading(false);
         return;
       }
       onDoctorLogin({ ...data.doctor, token: data.token });
     } catch (err) {
-      if (credForm.email.trim().toLowerCase() === 'doctor@medco.in' && credForm.password === 'MedCo@2026') {
-        onDoctorLogin({ name: 'Dr. Sharma', email: credForm.email.trim(), regId: 'NMC-IND-48291', token: null });
+      if (isDemoDoctor) {
+        onDoctorLogin({ name: 'Dr. Sharma', email: 'doctor@medco.in', regId: 'NMC-IND-48291', token: null });
       } else {
-        setAuthError('Backend offline. Use doctor@medco.in / MedCo@2026 for standalone demo.');
+        setAuthError('Could not reach practitioner auth server. Use doctor@medco.in / MedCo@2026 for demo or retry shortly.');
       }
     } finally {
+      if (timeoutId) clearTimeout(timeoutId);
       setAuthLoading(false);
     }
   };
@@ -178,6 +189,16 @@ export default function DoctorPortalView({
             >
               Fill Demo Credentials
             </button>
+            {onOpenDoctorAuth && (
+              <button
+                type="button"
+                className="medco-btn-login"
+                style={{ width: '100%', padding: '9px', fontSize: '12.5px' }}
+                onClick={onOpenDoctorAuth}
+              >
+                Use Google / 6-Digit OTP / Create Doctor Account →
+              </button>
+            )}
           </form>
         </div>
       </div>

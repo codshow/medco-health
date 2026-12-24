@@ -141,6 +141,10 @@ export function verifyOtpStandalone({ identifier, otp, name, role = 'patient' })
     };
     accounts[clean] = acc;
     writeAccounts(accounts);
+  } else if (role === 'doctor' && clean !== OWNER_ADMIN_EMAIL && acc.role !== 'doctor') {
+    acc = { ...acc, role: 'doctor', regId: acc.regId || 'NMC-IND-48291' };
+    accounts[clean] = acc;
+    writeAccounts(accounts);
   }
   return { ok: true, isNew, user: { id: acc.id, name: acc.name, identifier: acc.identifier, role: acc.role, regId: acc.regId } };
 }
@@ -157,12 +161,27 @@ export function socialLoginStandalone({ provider = 'Google', identifier, name, r
       name: String(name || `${provider} User`).trim(),
       identifier: clean,
       password: null,
-      role: effectiveRole
+      role: effectiveRole,
+      ...(effectiveRole === 'doctor' ? { regId: 'NMC-IND-48291' } : {})
     };
     accounts[clean] = acc;
     writeAccounts(accounts);
+  } else if (effectiveRole === 'doctor' && clean !== OWNER_ADMIN_EMAIL && acc.role !== 'doctor') {
+    acc = { ...acc, role: 'doctor', regId: acc.regId || 'NMC-IND-48291' };
+    accounts[clean] = acc;
+    writeAccounts(accounts);
   }
-  return { ok: true, isNew, user: { id: acc.id, name: acc.name, identifier: acc.identifier, role: clean === OWNER_ADMIN_EMAIL ? 'admin' : acc.role } };
+  return {
+    ok: true,
+    isNew,
+    user: {
+      id: acc.id,
+      name: acc.name,
+      identifier: acc.identifier,
+      role: clean === OWNER_ADMIN_EMAIL ? 'admin' : acc.role,
+      ...(acc.regId ? { regId: acc.regId } : {})
+    }
+  };
 }
 
 export function listStandaloneUsers() {

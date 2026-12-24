@@ -554,3 +554,21 @@ test('renders full Official Tax & Clinical Receipt on Confirmation screen and do
   fireEvent.click(screen.getByRole('button', { name: /Email Receipt to Both/i }));
   expect(onResend).toHaveBeenCalledTimes(1);
 });
+
+test('supports Doctor Login directly from user dropdown -> Doctor Portal form & Google/OTP role flows', async () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Patient/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Sign in using Password/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Fill Demo Patient Credentials/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Sign In →/i }));
+  const profileBtn = await screen.findByRole('button', { name: /Rahul Sharma/i });
+  // Open Doctor Login from profile dropdown
+  fireEvent.click(profileBtn);
+  fireEvent.click(screen.getByRole('menuitem', { name: /Doctor Login/i }));
+  expect(await screen.findByText(/Doctor Portal Sign-In/i)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /Fill Demo Credentials/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Authenticate & Enter Doctor Portal/i }));
+  expect(await screen.findByText(/Duty Status: Available/i)).toBeInTheDocument();
+});

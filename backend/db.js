@@ -680,7 +680,7 @@ class DatabaseStore {
       );
     }
 
-    // Ensure Owner Admin exists cleanly even on upgraded databases
+    // Ensure Owner Admin and Seeded Demo Doctor always exist even on upgraded databases
     const adminEmail = (process.env.ADMIN_EMAIL || 'kumarishav1456@gmail.com').trim().toLowerCase();
     const adminRow = this.sqlite.prepare('SELECT id, role FROM users WHERE identifier = ?').get(adminEmail);
     if (!adminRow) {
@@ -698,20 +698,54 @@ class DatabaseStore {
     } else if (adminRow.role !== 'admin') {
       this.sqlite.prepare('UPDATE users SET role = ? WHERE identifier = ?').run('admin', adminEmail);
     }
+
+    const docEmail = 'doctor@medco.in';
+    const docRow = this.sqlite.prepare('SELECT id, role, password_hash FROM users WHERE identifier = ?').get(docEmail);
+    if (!docRow) {
+      this.sqlite.prepare(
+        'INSERT INTO users (id, name, identifier, password_hash, role, reg_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        'doc-sharma',
+        'Dr. Sharma',
+        docEmail,
+        bcrypt.hashSync(process.env.DOCTOR_PASSWORD || 'MedCo@2026', 10),
+        'doctor',
+        'NMC-IND-48291',
+        new Date().toISOString()
+      );
+    } else if (docRow.role !== 'doctor' || !docRow.password_hash) {
+      this.sqlite.prepare('UPDATE users SET role = ?, reg_id = COALESCE(reg_id, ?) WHERE identifier = ?').run('doctor', 'NMC-IND-48291', docEmail);
+    }
   }
 
   async seedMongoIfEmpty() {
-    const userCount = await Models.User.countDocuments();
     const seed = createDefaultSeed();
-    if (userCount === 0) {
-      await Models.User.insertMany(seed.users);
-      await Models.Patient.insertMany(seed.patients);
-      await Models.Prescription.insertMany(seed.prescriptions);
-      for (const prof of Object.values(seed.profiles)) {
-        await Models.Profile.updateOne({ ownerId: prof.ownerId }, { $setOnInsert: prof }, { upsert: true });
-      }
-      await Models.Setting.updateOne({ key: 'doctor_available' }, { $setOnInsert: { key: 'doctor_available', value: true } }, { upsert: true });
+    for (const u of seed.users || []) {
+      await Models.User.updateOne(
+        { identifier: String(u.identifier).toLowerCase() },
+        { $setOnInsert: u },
+        { upsert: true }
+      );
     }
+    const adminEmail = (process.env.ADMIN_EMAIL || 'kumarishav1456@gmail.com').trim().toLowerCase();
+    await Models.User.updateOne({ identifier: adminEmail }, { $set: { role: 'admin' } });
+    await Models.User.updateOne(
+      { identifier: 'doctor@medco.in' },
+      { $set: { role: 'doctor', regId: 'NMC-IND-48291' } }
+    );
+
+    const patCount = await Models.Patient.countDocuments();
+    if (patCount === 0) {
+      await Models.Patient.insertMany(seed.patients);
+    }
+    const rxCount = await Models.Prescription.countDocuments();
+    if (rxCount === 0) {
+      await Models.Prescription.insertMany(seed.prescriptions);
+    }
+    for (const prof of Object.values(seed.profiles)) {
+      await Models.Profile.updateOne({ ownerId: prof.ownerId }, { $setOnInsert: prof }, { upsert: true });
+    }
+    await Models.Setting.updateOne({ key: 'doctor_available' }, { $setOnInsert: { key: 'doctor_available', value: true } }, { upsert: true });
   }
 
   persistJson() {
@@ -763,6 +797,31 @@ class DatabaseStore {
     this.data.users.push(user);
     this.persistJson();
     return user;
+  }
+
+  async updateUserRole(identifier, role, regId = null) {
+    const normalized = String(identifier || '').trim().toLowerCase();
+    if (!normalized) return null;
+    if (this.mode === 'mongodb') {
+      await Models.User.updateOne(
+        { identifier: normalized },
+        { $set: { role, ...(regId ? { regId } : {}) } }
+      );
+      return this.findUserByIdentifier(normalized);
+    }
+    if (this.mode === 'sqlite') {
+      this.sqlite.prepare(
+        'UPDATE users SET role = ?, reg_id = COALESCE(reg_id, ?) WHERE identifier = ?'
+      ).run(role, regId, normalized);
+      return this.findUserByIdentifier(normalized);
+    }
+    const target = this.data.users.find((u) => u.identifier.toLowerCase() === normalized);
+    if (target) {
+      target.role = role;
+      if (regId && !target.regId) target.regId = regId;
+      this.persistJson();
+    }
+    return target || null;
   }
 
   async getPatients() {
