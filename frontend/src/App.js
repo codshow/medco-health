@@ -82,6 +82,17 @@ const PROTECTED_FEATURE_LABELS = {
   'verified-doctors': 'Verified Doctors Directory'
 };
 
+const SESSION_TIMEOUT_OPTIONS_MIN = [2, 15, 30];
+const SESSION_WARNING_SECONDS = 60;
+const LAST_ACTIVITY_STORAGE_KEY = 'medco_last_activity_at';
+
+function formatSessionCountdown(totalSecs) {
+  const safe = Math.max(0, Math.floor(Number(totalSecs) || 0));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}m ${String(secs).padStart(2, '0')}s`;
+}
+
 function usePersistedState(key, defaultValue) {
   const [state, setState] = useState(() => {
     try {
@@ -222,6 +233,22 @@ function App() {
       else sessionStorage.removeItem('medco_pending_auth_target');
     } catch (e) {
       // Ignore storage errors
+    }
+  }, []);
+  const [sessionTimeoutMin, setSessionTimeoutMin] = usePersistedState('medco_session_timeout_min', 15);
+  const effectiveTimeoutMin = SESSION_TIMEOUT_OPTIONS_MIN.includes(Number(sessionTimeoutMin)) ? Number(sessionTimeoutMin) : 15;
+  const [sessionWarningSecsLeft, setSessionWarningSecsLeft] = useState(null);
+  const [sessionRemainingSecs, setSessionRemainingSecs] = useState(effectiveTimeoutMin * 60);
+  const sessionWarningActiveRef = useRef(false);
+  const lastActivityRef = useRef(Date.now());
+  const recordUserActivity = useCallback((force = false) => {
+    const now = Date.now();
+    if (!force && now - lastActivityRef.current < 1000) return;
+    lastActivityRef.current = now;
+    try {
+      localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
+    } catch (e) {
+      // Ignore storage quota errors
     }
   }, []);
   const [adminOverview, setAdminOverview] = useState(null);
@@ -1824,6 +1851,9 @@ function App() {
     };
     const queuedTarget = pendingAuthTarget;
     setAndPersistPendingTarget(null);
+    recordUserActivity(true);
+    setSessionWarningSecsLeft(null);
+    setSessionRemainingSecs(effectiveTimeoutMin * 60);
     setUserSession(authenticatedUser);
     if (resolvedRole === 'doctor') {
       setDoctorAuth({
@@ -2508,15 +2538,18 @@ function App() {
     addToast(`Message sent (${ticketId}) • Confirmation emailed to you & ${OWNER_ADMIN_EMAIL}.`, 'success');
   };
 
-  const handleLogout = async () => {
+  const handleLogout = useCallback((toastMsg = 'Logged out cleanly.') => {
+    fetch(`${API_BASE}/api/auth/logout`, {
+      method: 'POST',
+      credentials: 'include'
+    }).catch(() => {});
     try {
-      await fetch(`${API_BASE}/api/auth/logout`, {
-        method: 'POST',
-        credentials: 'include'
-      });
+      localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
     } catch (err) {
-      // Clear local session regardless
+      // Ignore storage errors
     }
+    sessionWarningActiveRef.current = false;
+    setSessionWarningSecsLeft(null);
     if (doctorAuth?.email && sessionIdentifier && doctorAuth.email.toLowerCase() === sessionIdentifier.toLowerCase()) {
       setDoctorAuth(null);
     }
@@ -2525,8 +2558,116 @@ function App() {
     setAndPersistPendingTarget(null);
     setCurrentView('home');
     pushViewHistory('home');
-    addToast('Logged out cleanly.', 'warning');
-  };
+    addToast(toastMsg, 'warning');
+  }, [doctorAuth?.email, sessionIdentifier, setDoctorAuth, setAdminAuth, setUserSession, setAndPersistPendingTarget, addToast]);
+
+  const handleStaySignedIn = useCallback(async () => {
+    recordUserActivity(true);
+    sessionWarningActiveRef.current = false;
+    setSessionWarningSecsLeft(null);
+    setSessionRemainingSecs(effectiveTimeoutMin * 60);
+    const activeToken = sessionToken || doctorAuth?.token || adminAuth?.token;
+    if (activeToken) {
+      try {
+        const res = await fetch(`${API_BASE}/api/auth/refresh`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${activeToken}` },
+          credentials: 'include'
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.token) {
+            setUserSession((prev) => (prev && typeof prev === 'object' ? { ...prev, token: data.token } : prev));
+          }
+        }
+      } catch (err) {
+        // Offline / standalone refresh succeeds locally
+      }
+    }
+    addToast(`Session extended (${effectiveTimeoutMin} min auto-lock reset).`, 'success');
+  }, [recordUserActivity, effectiveTimeoutMin, sessionToken, doctorAuth?.token, adminAuth?.token, setUserSession, addToast]);
+
+  // Clinical Inactivity Session Timeout Watchdog
+  useEffect(() => {
+    sessionWarningActiveRef.current = sessionWarningSecsLeft !== null;
+  }, [sessionWarningSecsLeft]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      sessionWarningActiveRef.current = false;
+      setSessionWarningSecsLeft(null);
+      return undefined;
+    }
+
+    const totalMs = effectiveTimeoutMin * 60 * 1000;
+    try {
+      const savedTs = Number(localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY));
+      if (savedTs && Number.isFinite(savedTs)) {
+        lastActivityRef.current = savedTs;
+      } else {
+        recordUserActivity(true);
+      }
+    } catch (e) {
+      recordUserActivity(true);
+    }
+
+    let timer = null;
+    const evaluateSessionTimeout = () => {
+      if (activeVideoSession) {
+        recordUserActivity(true);
+        setSessionWarningSecsLeft(null);
+        setSessionRemainingSecs(effectiveTimeoutMin * 60);
+        return;
+      }
+      const elapsed = Date.now() - lastActivityRef.current;
+      const secsLeft = Math.max(0, Math.ceil((totalMs - elapsed) / 1000));
+      setSessionRemainingSecs(secsLeft);
+
+      if (secsLeft <= 0) {
+        if (timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+        handleLogout('Session timed out due to inactivity. Please sign in again.');
+      } else if (secsLeft <= SESSION_WARNING_SECONDS) {
+        sessionWarningActiveRef.current = true;
+        setSessionWarningSecsLeft(secsLeft);
+      } else if (sessionWarningActiveRef.current) {
+        sessionWarningActiveRef.current = false;
+        setSessionWarningSecsLeft(null);
+      }
+    };
+
+    const onActivity = () => {
+      if (!sessionWarningActiveRef.current) {
+        recordUserActivity(false);
+      }
+    };
+
+    const onVisibilityOrStorage = (e) => {
+      if (e?.type === 'storage' && e.key === LAST_ACTIVITY_STORAGE_KEY && e.newValue) {
+        const syncedTs = Number(e.newValue);
+        if (Number.isFinite(syncedTs)) {
+          lastActivityRef.current = syncedTs;
+        }
+      }
+      evaluateSessionTimeout();
+    };
+
+    evaluateSessionTimeout();
+    const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'click'];
+    events.forEach((ev) => window.addEventListener(ev, onActivity, { passive: true }));
+    window.addEventListener('storage', onVisibilityOrStorage);
+    document.addEventListener('visibilitychange', onVisibilityOrStorage);
+    timer = setInterval(evaluateSessionTimeout, 1000);
+
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, onActivity));
+      window.removeEventListener('storage', onVisibilityOrStorage);
+      document.removeEventListener('visibilitychange', onVisibilityOrStorage);
+      if (timer) clearInterval(timer);
+    };
+  }, [isAuthenticated, effectiveTimeoutMin, activeVideoSession, recordUserActivity, handleLogout]);
 
   const hasHeroTelemetry = watchStatus.connected || watchStatus.disconnectedNotice || watchStatus.source === 'webhook';
   const heroAlert = hasHeroTelemetry ? evaluateVitalsAlert(vitals, profile?.thresholds) : { isAbnormal: false, reasons: [], severity: 'normal', recommendedDept: null };
@@ -2712,6 +2853,37 @@ function App() {
                           </span>
                         </div>
                         <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', wordBreak: 'break-all', marginTop: '2px' }}>{sessionIdentifier}</div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginTop: '8px', paddingTop: '8px', borderTop: '1px dashed var(--border-color)' }}>
+                          <span className="tabular-nums" style={{ fontSize: '11px', color: sessionRemainingSecs <= 60 ? '#dc2626' : 'var(--text-muted)', fontWeight: 700 }}>
+                            Auto-lock: {formatSessionCountdown(sessionRemainingSecs)}
+                          </span>
+                          <select
+                            aria-label="Session timeout"
+                            value={effectiveTimeoutMin}
+                            onChange={(e) => {
+                              const nextMins = Number(e.target.value);
+                              setSessionTimeoutMin(nextMins);
+                              recordUserActivity(true);
+                              setSessionRemainingSecs(nextMins * 60);
+                              setSessionWarningSecsLeft(null);
+                              addToast(`Session auto-lock set to ${nextMins} minutes.`, 'success');
+                            }}
+                            style={{
+                              fontSize: '11px',
+                              padding: '2px 6px',
+                              borderRadius: '6px',
+                              border: '1px solid var(--border-color)',
+                              background: 'var(--bg-card)',
+                              color: 'var(--text-primary)',
+                              fontWeight: 600,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <option value={2}>2 min (Strict)</option>
+                            <option value={15}>15 min (Default)</option>
+                            <option value={30}>30 min (Extended)</option>
+                          </select>
+                        </div>
                       </div>
                       <button
                         type="button"
@@ -2790,7 +2962,7 @@ function App() {
                   )}
                 </div>
 
-                <button className="medco-btn-login" onClick={handleLogout}>Log out</button>
+                <button className="medco-btn-login" onClick={() => handleLogout()}>Log out</button>
               </>
             ) : (
               <>
@@ -3646,6 +3818,44 @@ function App() {
         onRegister={handleRegisterAuthAccount}
         onFillDemo={handleFillDemoAuth}
       />
+
+      {/* Session Inactivity Timeout Warning Modal */}
+      {sessionWarningSecsLeft !== null && isAuthenticated && (
+        <AccessibleModal
+          title="Session Timeout Warning"
+          borderColor="#f59e0b"
+          onClose={handleStaySignedIn}
+        >
+          <div style={{ display: 'grid', gap: '12px' }}>
+            <p style={{ margin: 0, fontSize: '14px', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+              For clinical data privacy, your MedCo session will automatically lock due to inactivity.
+            </p>
+            <div
+              className="tabular-nums"
+              style={{
+                background: 'var(--bg-amber-soft, #fffbeb)',
+                border: '1px solid #f59e0b',
+                borderRadius: '10px',
+                padding: '14px',
+                textAlign: 'center',
+                fontSize: '18px',
+                fontWeight: 800,
+                color: '#b45309'
+              }}
+            >
+              Auto sign-out in {sessionWarningSecsLeft}s
+            </div>
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <button type="button" className="medco-btn-login" onClick={() => handleLogout()}>
+                Log Out Now
+              </button>
+              <button type="button" className="medco-btn-primary" onClick={handleStaySignedIn}>
+                Stay Signed In
+              </button>
+            </div>
+          </div>
+        </AccessibleModal>
+      )}
 
       {/* Toast Notification Stack */}
       {toasts.length > 0 && (

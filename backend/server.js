@@ -8,8 +8,10 @@ const { DatabaseStore } = require('./db');
 const { isValidEmail, getSmtpConfig, dispatchEmail } = require('./mailer');
 const {
   ADMIN_EMAIL,
+  SESSION_IDLE_MINUTES,
   signToken,
   authenticateOptional,
+  requireAuth,
   requireDoctor,
   requireAdmin,
   securityHeadersMiddleware,
@@ -231,6 +233,7 @@ async function createApp({ dbFile } = {}) {
       storageMode: db.mode,
       aiConfigured: Boolean(process.env.GROQ_API_KEY),
       connectedClients: sseClients.size,
+      sessionTimeoutMinutes: SESSION_IDLE_MINUTES,
       lanIp,
       timestamp: new Date().toISOString()
     });
@@ -604,7 +607,19 @@ async function createApp({ dbFile } = {}) {
     if (!req.user) {
       return res.status(401).json({ success: false, error: 'Not authenticated.' });
     }
-    return res.json({ success: true, user: req.user });
+    return res.json({ success: true, user: req.user, sessionTimeoutMinutes: SESSION_IDLE_MINUTES });
+  });
+
+  app.post('/api/auth/refresh', requireAuth, (req, res) => {
+    const token = signToken({
+      id: req.user.id,
+      identifier: req.user.identifier,
+      name: req.user.name,
+      role: req.user.role,
+      ...(req.user.regId ? { regId: req.user.regId } : {})
+    });
+    res.cookie('medco_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 12 * 3600 * 1000 });
+    return res.json({ success: true, token, sessionTimeoutMinutes: SESSION_IDLE_MINUTES });
   });
 
   app.post('/api/auth/logout', (req, res) => {

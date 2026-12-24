@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'medco-dev-secret-change-in-production-2026';
 const PAYMENT_SECRET = process.env.RAZORPAY_KEY_SECRET || 'medco-sandbox-razorpay-secret-2026';
+const SESSION_IDLE_MINUTES = Math.max(2, Number(process.env.SESSION_IDLE_MINUTES) || 15);
 
 function signToken(payload, expiresIn = '12h') {
   return jwt.sign(payload, JWT_SECRET, { expiresIn });
@@ -148,6 +149,7 @@ function verifyPaymentSignature(orderId, paymentId, signature) {
 
 module.exports = {
   ADMIN_EMAIL,
+  SESSION_IDLE_MINUTES,
   signToken,
   verifyToken,
   authenticateOptional,

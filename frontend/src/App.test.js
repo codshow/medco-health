@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import App from './App';
 import {
   buildVitalsCSV,
@@ -409,4 +409,40 @@ test('submits Get in Touch inquiry and logs dual email updates for user and admi
   const outbox = JSON.parse(localStorage.getItem('medco_standalone_emails') || '[]');
   expect(outbox.some((m) => m.to === 'shivam@example.com' && m.eventType === 'GET_IN_TOUCH')).toBe(true);
   expect(outbox.some((m) => m.to === 'kumarishav1456@gmail.com' && m.eventType === 'GET_IN_TOUCH')).toBe(true);
+});
+
+test('shows Session Timeout Warning after inactivity, allows Stay Signed In, and auto-logs out on expiry', async () => {
+  jest.useFakeTimers();
+  try {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
+    completeDemoPatientLoginViaModal();
+
+    const userMenuBtn = await screen.findByRole('button', { name: /Rahul Sharma/i });
+    fireEvent.click(userMenuBtn);
+
+    const timeoutSelect = screen.getByLabelText(/Session timeout/i);
+    fireEvent.change(timeoutSelect, { target: { value: '2' } });
+    expect(timeoutSelect.value).toBe('2');
+
+    // Advance 65 seconds -> enters final 60s warning window
+    act(() => {
+      jest.advanceTimersByTime(65000);
+    });
+    expect(screen.getByText(/Session Timeout Warning/i)).toBeInTheDocument();
+    expect(screen.getByText(/Auto sign-out in/i)).toBeInTheDocument();
+
+    // Clicking Stay Signed In clears warning and resets idle clock
+    fireEvent.click(screen.getByRole('button', { name: /Stay Signed In/i }));
+    expect(screen.queryByText(/Session Timeout Warning/i)).not.toBeInTheDocument();
+
+    // Advance to 2-minute inactivity limit (120s -> triggers auto-logout & displays toast)
+    act(() => {
+      jest.advanceTimersByTime(121000);
+    });
+    expect(screen.getByRole('button', { name: 'Log in' })).toBeInTheDocument();
+    expect(screen.getByText(/Session timed out due to inactivity/i)).toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
 });
