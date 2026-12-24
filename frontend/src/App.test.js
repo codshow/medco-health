@@ -446,3 +446,18 @@ test('shows Session Timeout Warning after inactivity, allows Stay Signed In, and
     jest.useRealTimers();
   }
 });
+
+test('opens iPhone / Da Fit Companion Bridge modal when Web Bluetooth is unavailable and syncs CB-STELLR vitals cleanly', async () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: /Vitals & Watch/i }));
+  completeDemoPatientLoginViaModal();
+
+  const bleBtn = await screen.findByRole('button', { name: /Connect Smartwatch \(BLE\)/i });
+  fireEvent.click(bleBtn);
+
+  expect(await screen.findByText(/Connect Smartwatch \(CB-STELLR \/ iPhone Bridge\)/i)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Connect & Sync Watch Vitals Now/i }));
+
+  expect(await screen.findByText(/Connected • Crossbeats CB-STELLR \(Da Fit\)/i)).toBeInTheDocument();
+  expect(screen.getByText(/Lead II Live ECG Telemetry \(Synced @ 76 BPM\)/i)).toBeInTheDocument();
+});

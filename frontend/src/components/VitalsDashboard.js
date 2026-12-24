@@ -191,8 +191,10 @@ export default function VitalsDashboard({
   adherenceMap = {},
   webhookToken,
   lanIp,
+  apiBase = '',
   onConnectBLE,
   onScanAllBLE,
+  onOpenWatchBridge,
   onToggleSimulation,
   onToggleWalking,
   onToggleSpike,
@@ -213,6 +215,10 @@ export default function VitalsDashboard({
   const sevenDay = computeSevenDaySummary(vitalsHistory, vitals);
   const lastSyncStr = hasTelemetry && vitals?.timestamp ? new Date(vitals.timestamp).toLocaleTimeString() : 'Not synced';
   const escalated = consecutiveAlerts >= 3;
+  const isLocalApi = !apiBase || /localhost|127\.0\.0\.1/.test(apiBase);
+  const webhookEndpoint = isLocalApi
+    ? `http://${lanIp || '127.0.0.1'}:5001/api/integrations/wearable/webhook`
+    : `${apiBase.replace(/\/$/, '')}/api/integrations/wearable/webhook`;
 
   const pendingDoses = [];
   prescriptions.forEach((rx) => {
@@ -258,6 +264,11 @@ export default function VitalsDashboard({
           {onScanAllBLE && (
             <button className="medco-btn-secondary" onClick={onScanAllBLE}>
               <SearchIcon size={15} /> Pair CB-STELLR / Any BLE
+            </button>
+          )}
+          {onOpenWatchBridge && (
+            <button className="medco-btn-secondary" onClick={onOpenWatchBridge}>
+              <LinkIcon size={15} /> iPhone / Da Fit Sync
             </button>
           )}
           <button className="medco-btn-secondary" onClick={onToggleSimulation}>
@@ -526,8 +537,8 @@ export default function VitalsDashboard({
             <div style={{ fontWeight: 700, fontSize: '14.5px', color: 'var(--text-heading)', marginBottom: '4px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
               <LinkIcon size={15} /> Crossbeats CB-STELLR / Da Fit Companion Bridge
             </div>
-            <div style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>
-              Webhook: <code>http://{lanIp || '127.0.0.1'}:5001/api/integrations/wearable/webhook</code> • Token: <code>{webhookToken || 'medco_wk_demo_rahul_2026'}</code>
+            <div style={{ fontSize: '12.5px', color: 'var(--text-muted)', wordBreak: 'break-all' }}>
+              Webhook: <code>{webhookEndpoint}</code> • Token: <code>{webhookToken || 'medco_wk_demo_rahul_2026'}</code>
             </div>
           </div>
           <button className="medco-btn-secondary" style={{ padding: '8px 14px', fontSize: '12.5px' }} onClick={onTestWebhook}>

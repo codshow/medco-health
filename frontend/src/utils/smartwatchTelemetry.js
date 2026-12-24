@@ -258,9 +258,11 @@ export function generateSimulatedTelemetry(prevVitals, spikeMode = false, walkin
  */
 export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanAllDevices = false }) {
   if (typeof navigator === 'undefined' || !navigator.bluetooth) {
-    throw new Error(
-      'Web Bluetooth API is not supported in this browser. Open MedCo in Google Chrome / Edge, or use Live Watch Sync & Companion Webhook Bridge.'
+    const err = new Error(
+      'Direct Web Bluetooth is unavailable in this browser (e.g. iPhone Safari/iOS or Brave by default). Use the Smartwatch Companion & Da Fit Bridge or Live Watch Sync instead.'
     );
+    err.code = 'BLE_UNSUPPORTED';
+    throw err;
   }
 
   const optionalServices = [
@@ -281,7 +283,12 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
           { services: ['blood_pressure'] },
           { namePrefix: 'CB-' },
           { namePrefix: 'Crossbeats' },
-          { namePrefix: 'DaFit' }
+          { namePrefix: 'Stellar' },
+          { namePrefix: 'DaFit' },
+          { namePrefix: 'Noise' },
+          { namePrefix: 'boAt' },
+          { namePrefix: 'Fire' },
+          { namePrefix: 'Amazfit' }
         ],
         optionalServices
       };
@@ -292,9 +299,11 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
   } catch (err) {
     const msg = String(err?.message || err || '');
     if (msg.toLowerCase().includes('globally disabled') || err?.name === 'SecurityError') {
-      throw new Error(
-        'Web Bluetooth is disabled in your browser (default in Brave). Enable brave://flags/#enable-web-bluetooth or open http://localhost:3000 in Google Chrome / Edge — or use the iPhone Da Fit Webhook Bridge below.'
+      const e = new Error(
+        'Web Bluetooth is blocked by this browser (default in Brave & iOS). Open MedCo in Google Chrome, enable brave://flags/#enable-web-bluetooth, or pair via the Smartwatch Companion Bridge below.'
       );
+      e.code = 'BLE_UNSUPPORTED';
+      throw e;
     }
     if (err?.name === 'NotFoundError') {
       throw new Error(

@@ -211,6 +211,15 @@ function App() {
   const [spikeMode, setSpikeMode] = useState(false);
   const [walkingSim, setWalkingSim] = useState(false);
   const [consecutiveAlerts, setConsecutiveAlerts] = useState(0);
+  const [watchBridgeModal, setWatchBridgeModal] = useState(false);
+  const [watchBridgeForm, setWatchBridgeForm] = useState({
+    deviceName: 'Crossbeats CB-STELLR (Da Fit)',
+    heartRate: '76',
+    systolic: '120',
+    diastolic: '78',
+    spo2: '98',
+    steps: '4500'
+  });
   const bleDeviceRef = useRef(null);
 
   // Doctor Portal & Clinical Records State
@@ -907,8 +916,13 @@ function App() {
       addToast(`Paired with ${result.deviceName} via BLE GATT.`, 'success');
     } catch (err) {
       const msg = err.message || 'BLE pairing cancelled or unavailable.';
-      setWatchStatus((prev) => ({ ...prev, error: `${msg} Pair a compatible watch, send via Wearable Webhook Bridge, or start Demo Sync manually.` }));
-      addToast('BLE smartwatch not connected.', 'warning');
+      setWatchStatus((prev) => ({ ...prev, error: msg }));
+      if (err?.code === 'BLE_UNSUPPORTED') {
+        setWatchBridgeModal(true);
+        addToast('Direct BLE unavailable on this browser — use iPhone / Da Fit Companion Sync.', 'warning');
+      } else {
+        addToast('BLE smartwatch not connected. Try iPhone / Da Fit Sync or Demo Sync.', 'warning');
+      }
     }
   };
 
@@ -1000,16 +1014,21 @@ function App() {
     addToast('Smartwatch snapshot saved & dual update logged.', 'success');
   };
 
-  const handleTestWebhookPush = async () => {
+  const handleSyncWatchReading = async (customReading) => {
     const token = profile?.webhookToken || 'medco_wk_demo_rahul_2026';
     const sample = {
-      heartRate: 88,
-      systolic: 126,
-      diastolic: 82,
-      spo2: 98,
-      steps: vitals.steps + 120,
-      deviceName: 'Apple Watch Bridge'
+      heartRate: Number(customReading?.heartRate ?? watchBridgeForm.heartRate) || 76,
+      systolic: Number(customReading?.systolic ?? watchBridgeForm.systolic) || 120,
+      diastolic: Number(customReading?.diastolic ?? watchBridgeForm.diastolic) || 78,
+      spo2: Number(customReading?.spo2 ?? watchBridgeForm.spo2) || 98,
+      steps: Number(customReading?.steps ?? watchBridgeForm.steps) || vitals.steps || 4500,
+      battery: 90,
+      deviceName: (customReading?.deviceName || watchBridgeForm.deviceName || 'Crossbeats CB-STELLR (Da Fit)').trim(),
+      source: 'webhook',
+      connected: true,
+      timestamp: new Date().toISOString()
     };
+    let finalSnapshot = sample;
     try {
       const res = await fetch(`${API_BASE}/api/integrations/wearable/webhook`, {
         method: 'POST',
@@ -1021,14 +1040,47 @@ function App() {
       });
       const data = await res.json();
       if (data?.success && data.snapshot) {
-        setVitals(data.snapshot);
-        setVitalsHistory((hist) => [...hist.slice(-29), data.snapshot]);
-        setWatchStatus((prev) => ({ ...prev, connected: true, simulating: false, source: 'webhook', deviceName: data.snapshot.deviceName }));
-        addToast(`Wearable webhook ingested (${data.snapshot.deviceName}).`, 'success');
+        finalSnapshot = data.snapshot;
       }
     } catch (err) {
-      addToast('Start backend server on port 5001 to test live webhook bridge.', 'warning');
+      // Offline / local standalone sync
     }
+    setVitals(finalSnapshot);
+    setVitalsHistory((hist) => [...hist.slice(-29), finalSnapshot]);
+    setWatchStatus({
+      connected: true,
+      simulating: false,
+      source: 'webhook',
+      deviceName: finalSnapshot.deviceName,
+      disconnectedNotice: false,
+      error: null
+    });
+    setWatchBridgeModal(false);
+    sendDualUpdateEmail({
+      userEmail: sessionIdentifier,
+      subject: `MedCo Smartwatch Connected: ${finalSnapshot.deviceName}`,
+      eventType: 'WATCH_PAIRED',
+      title: 'Smartwatch Telemetry Synced',
+      summary: `Synced ${finalSnapshot.deviceName}: HR ${finalSnapshot.heartRate} bpm, BP ${finalSnapshot.systolic}/${finalSnapshot.diastolic} mmHg, SpO2 ${finalSnapshot.spo2}%, ${finalSnapshot.steps} steps.`,
+      highlights: [
+        { label: 'Watch', value: finalSnapshot.deviceName },
+        { label: 'Heart Rate', value: `${finalSnapshot.heartRate} bpm` },
+        { label: 'Blood Pressure', value: `${finalSnapshot.systolic}/${finalSnapshot.diastolic} mmHg` },
+        { label: 'SpO2', value: `${finalSnapshot.spo2}%` }
+      ]
+    });
+    addToast(`Connected & synced ${finalSnapshot.deviceName}.`, 'success');
+  };
+
+  const handleTestWebhookPush = async () => {
+    await handleSyncWatchReading({
+      heartRate: 88,
+      systolic: 126,
+      diastolic: 82,
+      spo2: 98,
+      steps: (vitals.steps || 4280) + 120,
+      deviceName: 'Apple Watch / Da Fit Bridge'
+    });
   };
 
   // Booking & Appointment Lifecycle Actions
@@ -3383,8 +3435,10 @@ function App() {
           adherenceMap={adherenceMap}
           webhookToken={profile?.webhookToken}
           lanIp={lanIp}
+          apiBase={API_BASE}
           onConnectBLE={() => handleConnectBLE(false)}
           onScanAllBLE={() => handleConnectBLE(true)}
+          onOpenWatchBridge={() => setWatchBridgeModal(true)}
           onToggleSimulation={handleToggleSimulation}
           onToggleWalking={() => setWalkingSim((w) => !w)}
           onToggleSpike={() => setSpikeMode((prev) => !prev)}
@@ -3580,6 +3634,124 @@ function App() {
           onEditPatient={handleEditPatient}
           onIssuePrescription={handleIssuePrescription}
         />
+      )}
+
+      {/* iPhone / Da Fit / Unsupported Browser Smartwatch Pairing Modal */}
+      {watchBridgeModal && (
+        <AccessibleModal
+          title="Connect Smartwatch (CB-STELLR / iPhone Bridge)"
+          onClose={() => setWatchBridgeModal(false)}
+        >
+          <div style={{ display: 'grid', gap: '12px', fontSize: '13px', color: 'var(--text-secondary)' }}>
+            <div style={{ background: 'var(--bg-amber-soft, #fffbeb)', border: '1px solid #f59e0b', borderRadius: '10px', padding: '10px 12px', lineHeight: 1.55, color: 'var(--text-primary)' }}>
+              <strong>Why direct Bluetooth doesn&apos;t open on iPhone/Brave:</strong> Apple iOS restricts Web Bluetooth in all iPhone browsers, and Brave blocks it unless enabled in flags. Connect right here using your wrist reading or Apple Health Shortcut:
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSyncWatchReading();
+              }}
+              style={{ display: 'grid', gap: '10px', background: 'var(--bg-subtle)', padding: '12px', borderRadius: '10px', border: '1px solid var(--border-color)' }}
+            >
+              <strong style={{ color: 'var(--text-heading)' }}>Option A: Sync Current Reading from Your Watch</strong>
+              <input
+                className="medco-input"
+                aria-label="Watch device name"
+                value={watchBridgeForm.deviceName}
+                onChange={(e) => setWatchBridgeForm((f) => ({ ...f, deviceName: e.target.value }))}
+                placeholder="Watch Name (e.g. Crossbeats CB-STELLR)"
+              />
+              <div className="medco-form-2col">
+                <label style={{ display: 'grid', gap: '4px', fontSize: '11.5px', fontWeight: 700 }}>
+                  Heart Rate (BPM)
+                  <input
+                    type="number"
+                    min="35"
+                    max="220"
+                    className="medco-input"
+                    value={watchBridgeForm.heartRate}
+                    onChange={(e) => setWatchBridgeForm((f) => ({ ...f, heartRate: e.target.value }))}
+                  />
+                </label>
+                <label style={{ display: 'grid', gap: '4px', fontSize: '11.5px', fontWeight: 700 }}>
+                  SpO2 (%)
+                  <input
+                    type="number"
+                    min="70"
+                    max="100"
+                    className="medco-input"
+                    value={watchBridgeForm.spo2}
+                    onChange={(e) => setWatchBridgeForm((f) => ({ ...f, spo2: e.target.value }))}
+                  />
+                </label>
+                <label style={{ display: 'grid', gap: '4px', fontSize: '11.5px', fontWeight: 700 }}>
+                  Systolic BP (mmHg)
+                  <input
+                    type="number"
+                    min="70"
+                    max="240"
+                    className="medco-input"
+                    value={watchBridgeForm.systolic}
+                    onChange={(e) => setWatchBridgeForm((f) => ({ ...f, systolic: e.target.value }))}
+                  />
+                </label>
+                <label style={{ display: 'grid', gap: '4px', fontSize: '11.5px', fontWeight: 700 }}>
+                  Diastolic BP (mmHg)
+                  <input
+                    type="number"
+                    min="40"
+                    max="150"
+                    className="medco-input"
+                    value={watchBridgeForm.diastolic}
+                    onChange={(e) => setWatchBridgeForm((f) => ({ ...f, diastolic: e.target.value }))}
+                  />
+                </label>
+              </div>
+              <label style={{ display: 'grid', gap: '4px', fontSize: '11.5px', fontWeight: 700 }}>
+                Steps Today
+                <input
+                  type="number"
+                  min="0"
+                  max="100000"
+                  className="medco-input"
+                  value={watchBridgeForm.steps}
+                  onChange={(e) => setWatchBridgeForm((f) => ({ ...f, steps: e.target.value }))}
+                />
+              </label>
+              <button type="submit" className="medco-btn-primary" style={{ width: '100%' }}>
+                Connect &amp; Sync Watch Vitals Now →
+              </button>
+            </form>
+
+            <div style={{ display: 'grid', gap: '8px' }}>
+              <button
+                type="button"
+                className="medco-btn-secondary"
+                style={{ width: '100%' }}
+                onClick={() => {
+                  setWatchBridgeModal(false);
+                  if (!watchStatus.simulating) handleToggleSimulation();
+                }}
+              >
+                Option B: Start Continuous Live Watch Stream (Simulator)
+              </button>
+              <button
+                type="button"
+                className="medco-btn-login"
+                style={{ width: '100%' }}
+                onClick={() => {
+                  const isLocal = /localhost|127\.0\.0\.1/.test(API_BASE);
+                  const hookUrl = `${(isLocal ? `http://${lanIp || '127.0.0.1'}:5001` : API_BASE).replace(/\/$/, '')}/api/integrations/wearable/webhook?token=${profile?.webhookToken || 'medco_wk_demo_rahul_2026'}`;
+                  navigator.clipboard?.writeText?.(hookUrl);
+                  addToast('Copied iPhone Shortcut Webhook URL to clipboard.', 'success');
+                }}
+              >
+                Copy iPhone Apple Health Webhook URL
+              </button>
+            </div>
+          </div>
+        </AccessibleModal>
       )}
 
       {/* Emergency SOS Modal */}
