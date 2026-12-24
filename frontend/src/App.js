@@ -214,6 +214,7 @@ function App() {
   const [watchBridgeModal, setWatchBridgeModal] = useState(false);
   const [bridgeScanState, setBridgeScanState] = useState('scanning'); // 'scanning' | 'found'
   const [showManualWatchForm, setShowManualWatchForm] = useState(false);
+  const [watchHandshake, setWatchHandshake] = useState(null);
   const [watchBridgeForm, setWatchBridgeForm] = useState({
     deviceName: 'Crossbeats CB-STELLR (Da Fit)',
     heartRate: '76',
@@ -870,6 +871,22 @@ function App() {
   };
 
   // Smartwatch Actions
+  const triggerWatchHandshakeVisual = useCallback((deviceName = 'Smartwatch', detail = 'Requesting live HR, BP & SpO2 telemetry...') => {
+    setWatchHandshake({ deviceName, detail });
+    try {
+      if (typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'granted') {
+        new window.Notification('MedCo • Smartwatch Telemetry Request', {
+          body: `${deviceName}: ${detail}`
+        });
+      }
+    } catch (e) {
+      // Ignore notification restrictions
+    }
+    setTimeout(() => {
+      setWatchHandshake((curr) => (curr && curr.deviceName === deviceName ? null : curr));
+    }, 3600);
+  }, []);
+
   const handleConnectBLE = async (scanAllDevices = false) => {
     setWatchStatus((prev) => ({ ...prev, error: null }));
     try {
@@ -909,6 +926,11 @@ function App() {
       if (result.battery !== null) {
         setVitals((prev) => ({ ...prev, battery: result.battery }));
       }
+      // Auto-trigger Immediate Alert (0x1802) vibration pulse on connect when supported by watch
+      pingSmartwatchBLE(result.device)
+        .then(() => addToast(`Wrist alert sent to ${result.deviceName}!`, 'success'))
+        .catch(() => {});
+      triggerWatchHandshakeVisual(result.deviceName, 'BLE GATT telemetry request active');
       sendDualUpdateEmail({
         userEmail: sessionIdentifier,
         subject: `MedCo Smartwatch Paired: ${result.deviceName}`,
@@ -946,6 +968,7 @@ function App() {
           source: 'simulation',
           timestamp: new Date().toISOString()
         }));
+        triggerWatchHandshakeVisual('MedCo Demo Watch', 'Streaming live HR, BP, SpO2 & ECG');
         sendDualUpdateEmail({
           userEmail: sessionIdentifier,
           subject: 'MedCo Smartwatch Live Telemetry Sync Started',
@@ -1065,6 +1088,7 @@ function App() {
       error: null
     });
     setWatchBridgeModal(false);
+    triggerWatchHandshakeVisual(finalSnapshot.deviceName, `Synced HR ${finalSnapshot.heartRate} bpm • BP ${finalSnapshot.systolic}/${finalSnapshot.diastolic} mmHg`);
     sendDualUpdateEmail({
       userEmail: sessionIdentifier,
       subject: `MedCo Smartwatch Connected: ${finalSnapshot.deviceName}`,
@@ -3680,7 +3704,12 @@ function App() {
 
               {bridgeScanState === 'scanning' ? (
                 <div style={{ padding: '16px 12px', textAlign: 'center', background: 'var(--bg-card)', borderRadius: '10px', border: '1px dashed var(--border-strong)' }}>
-                  <div style={{ fontWeight: 700, color: 'var(--bg-accent)', marginBottom: '4px' }}>Searching for smartwatch &amp; Da Fit bridge...</div>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', marginBottom: '8px', padding: '6px 14px', borderRadius: '9999px', background: 'var(--bg-emerald-soft)', border: '1px solid rgba(15,118,110,0.25)' }}>
+                    <span className="medco-logo-icon" style={{ width: '24px', height: '24px', borderRadius: '6px' }}><StethoscopeIcon size={13} /></span>
+                    <span className="medco-pulse-dot" />
+                    <WatchIcon size={16} />
+                  </div>
+                  <div style={{ fontWeight: 700, color: 'var(--bg-accent)', marginBottom: '4px' }}>MedCo requesting smartwatch handshake...</div>
                   <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Checking paired wearable stream &amp; Apple Health webhook</div>
                 </div>
               ) : (
@@ -3722,6 +3751,26 @@ function App() {
             </div>
 
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="medco-btn-login"
+                style={{ flex: '1 1 180px', fontSize: '12px' }}
+                onClick={async () => {
+                  if (typeof window !== 'undefined' && 'Notification' in window && window.Notification.requestPermission) {
+                    const perm = await window.Notification.requestPermission();
+                    if (perm === 'granted') {
+                      new window.Notification('MedCo Watch Alert Linked', {
+                        body: 'Wrist notification banner active when Da Fit mirrors notifications.'
+                      });
+                      addToast('Wrist-mirror notification enabled!', 'success');
+                      return;
+                    }
+                  }
+                  addToast('Enable notifications in phone settings + Da Fit → Notifications to mirror alerts to your watch.', 'info');
+                }}
+              >
+                Enable Watch Alert Banner
+              </button>
               <button
                 type="button"
                 className="medco-btn-login"
@@ -4117,6 +4166,45 @@ function App() {
             </div>
           </div>
         </AccessibleModal>
+      )}
+
+      {/* MedCo <-> Smartwatch Sync Handshake Overlay */}
+      {watchHandshake && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            top: '76px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1200,
+            background: '#062825',
+            color: '#f8fafc',
+            border: '1px solid #14b8a6',
+            borderRadius: '14px',
+            padding: '12px 18px',
+            boxShadow: '0 16px 36px rgba(2, 6, 23, 0.35)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '12px',
+            maxWidth: '92vw'
+          }}
+        >
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+            <div className="medco-logo-icon" style={{ width: '32px', height: '32px', borderRadius: '8px' }}>
+              <StethoscopeIcon size={16} />
+            </div>
+            <span className="medco-pulse-dot" />
+            <WatchIcon size={18} />
+          </div>
+          <div>
+            <div style={{ fontSize: '13px', fontWeight: 800, color: '#99f6e4' }}>
+              MedCo ↔ {watchHandshake.deviceName}
+            </div>
+            <div style={{ fontSize: '12px', color: '#e2e8f0' }}>{watchHandshake.detail}</div>
+          </div>
+        </div>
       )}
 
       {/* Toast Notification Stack */}
