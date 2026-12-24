@@ -222,10 +222,6 @@ export default function VitalsDashboard({
   const sevenDay = computeSevenDaySummary(vitalsHistory, { ...vitals, heartRate: hrVal ?? 72, systolic: sysVal ?? 120, diastolic: diaVal ?? 78, steps: stepsVal });
   const lastSyncStr = hasTelemetry && vitals?.timestamp ? new Date(vitals.timestamp).toLocaleTimeString() : 'Not synced';
   const escalated = consecutiveAlerts >= 3;
-  const isLocalApi = !apiBase || /localhost|127\.0\.0\.1/.test(apiBase);
-  const webhookEndpoint = isLocalApi
-    ? `http://${lanIp || '127.0.0.1'}:5001/api/integrations/wearable/webhook`
-    : `${apiBase.replace(/\/$/, '')}/api/integrations/wearable/webhook`;
 
   const pendingDoses = [];
   prescriptions.forEach((rx) => {
@@ -548,33 +544,6 @@ export default function VitalsDashboard({
             No wearable telemetry recorded yet. Pair your smartwatch via BLE, send health samples via the Webhook Bridge, or click <strong>Start Demo Sync</strong> to preview 7-day analytics.
           </div>
         )}
-      </div>
-
-      {/* Crossbeats CB-STELLR / Da Fit Bridge */}
-      <div className="medco-surface" style={{ padding: '20px', marginBottom: '20px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '14px', marginBottom: '12px' }}>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: '14.5px', color: 'var(--text-heading)', marginBottom: '4px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <LinkIcon size={15} /> Crossbeats CB-STELLR / Da Fit Companion Bridge
-            </div>
-            <div style={{ fontSize: '12.5px', color: 'var(--text-muted)', wordBreak: 'break-all' }}>
-              Webhook: <code>{webhookEndpoint}</code> • Token: <code>{webhookToken || 'medco_wk_demo_rahul_2026'}</code>
-            </div>
-          </div>
-          <button className="medco-btn-secondary" style={{ padding: '8px 14px', fontSize: '12.5px' }} onClick={onTestWebhook}>
-            Send Test Webhook
-          </button>
-        </div>
-        <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '12px 14px', fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.65 }}>
-          <strong>Option 1 — 4-Step iPhone Shortcut (Also shows &quot;MedCo&quot; alert on CB-STELLR wrist screen!):</strong>
-          <ol style={{ margin: '6px 0 8px 18px', padding: 0 }}>
-            <li>In <strong>Da Fit → Profile → Apple Health</strong> turn Sync ON; in <strong>Da Fit → Notifications</strong> enable <strong>Shortcuts / Mail</strong> so alerts buzz on your watch.</li>
-            <li>Open iPhone <strong>Shortcuts → New Shortcut</strong> → add <strong>Find Health Samples</strong> (Heart Rate, Blood Pressure, Oxygen Saturation).</li>
-            <li>Add <strong>Get Contents of URL</strong> (Method: <code>POST</code>, Header <code>x-medco-webhook-token: {webhookToken || 'medco_wk_demo_rahul_2026'}</code>) pointing to <code>{webhookEndpoint}</code>.</li>
-            <li>Add <strong>Show Notification</strong>: <code>&quot;MedCo • Syncing live BP &amp; HR to dashboard&quot;</code> — your watch vibrates and shows this MedCo banner on every sync!</li>
-          </ol>
-          <strong>Option 2 (Direct BLE on Chrome / Bluefy):</strong> Unpair <code>CB-STELLR</code> from phone Bluetooth, open in Chrome (or <strong>Bluefy</strong> on iPhone), and click <strong>Connect Smartwatch (BLE)</strong> — MedCo automatically sends an Immediate Alert wrist vibration pulse on connect.
-        </div>
       </div>
 
       {/* Historical Telemetry Log */}
