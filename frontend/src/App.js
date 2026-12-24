@@ -1014,7 +1014,8 @@ function App() {
       });
       addToast(`Connected to ${result.deviceName}! Click "Start Syncing →" to fetch live vitals.`, 'success');
     } catch (err) {
-      const msg = err.message || 'BLE pairing cancelled or unavailable.';
+      const rawErr = err?.message || (typeof err === 'string' ? err : '') || err?.name || '';
+      const msg = rawErr || 'BLE pairing cancelled or unavailable.';
       setWatchStatus((prev) => ({ ...prev, error: msg }));
       if (err?.code === 'BLE_UNSUPPORTED') {
         setBridgeScanState('scanning');
@@ -1022,7 +1023,7 @@ function App() {
         setWatchBridgeModal(true);
         addToast('This browser blocks Bluetooth device search. See compatible browsers.', 'warning');
       } else {
-        addToast('BLE smartwatch not connected.', 'warning');
+        addToast(rawErr || 'BLE smartwatch not connected.', 'warning');
       }
     }
   };

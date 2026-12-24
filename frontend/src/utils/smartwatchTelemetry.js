@@ -294,11 +294,11 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
   }
 
   const optionalServices = [
-    'heart_rate',
-    'blood_pressure',
-    'pulse_oximeter',
-    'battery_service',
-    'device_information',
+    BLE_SERVICES.HEART_RATE,
+    BLE_SERVICES.BLOOD_PRESSURE,
+    BLE_SERVICES.PULSE_OXIMETER,
+    BLE_SERVICES.BATTERY,
+    BLE_SERVICES.DEVICE_INFO,
     BLE_SERVICES.IMMEDIATE_ALERT,
     BLE_SERVICES.DA_FIT_SERVICE,
     BLE_SERVICES.DA_FIT_ALT_SERVICE,
@@ -307,13 +307,15 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
     BLE_SERVICES.VENDOR_FFF0_SERVICE
   ];
 
-  const requestOptions = scanAllDevices
+  const isIOSWebBLE = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Bluefy/i.test(navigator.userAgent || '');
+  const useAllDevices = Boolean(scanAllDevices || isIOSWebBLE);
+
+  const requestOptions = useAllDevices
     ? { acceptAllDevices: true, optionalServices }
     : {
         filters: [
-          { services: ['heart_rate'] },
-          { services: ['blood_pressure'] },
-          { services: ['pulse_oximeter'] },
+          { services: [BLE_SERVICES.HEART_RATE] },
+          { services: [BLE_SERVICES.BLOOD_PRESSURE] },
           { namePrefix: 'CB-' },
           { namePrefix: 'CB_' },
           { namePrefix: 'Crossbeats' },
@@ -332,20 +334,41 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
   try {
     device = await navigator.bluetooth.requestDevice(requestOptions);
   } catch (err) {
-    const msg = String(err?.message || err || '');
-    if (msg.toLowerCase().includes('globally disabled') || err?.name === 'SecurityError') {
+    const msg = String(err?.message || (typeof err === 'string' ? err : '') || err?.name || '');
+    const lowerMsg = msg.toLowerCase();
+    if (lowerMsg.includes('globally disabled') || err?.name === 'SecurityError') {
       const e = new Error(
-        'Web Bluetooth is blocked by this browser (default in Brave & iOS). Open MedCo in Google Chrome, Bluefy (iOS), or use the Live Phone Webhook Bridge.'
+        'Web Bluetooth is blocked by this browser. Open MedCo in Google Chrome or Bluefy (iPhone) with Bluetooth permission ON.'
       );
       e.code = 'BLE_UNSUPPORTED';
       throw e;
     }
-    if (err?.name === 'NotFoundError') {
+    // Bluefy iOS or strict BLE shims sometimes throw TypeError on extra optionalServices or filters -> retry safely
+    if (err?.name === 'TypeError' || lowerMsg.includes('uuid') || lowerMsg.includes('filter') || lowerMsg.includes('option')) {
+      try {
+        device = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: [BLE_SERVICES.HEART_RATE, BLE_SERVICES.BLOOD_PRESSURE, BLE_SERVICES.BATTERY, BLE_SERVICES.DA_FIT_SERVICE]
+        });
+      } catch (retryErr) {
+        const retryMsg = String(retryErr?.message || (typeof retryErr === 'string' ? retryErr : '') || retryErr?.name || '');
+        if (!retryMsg || retryErr?.name === 'TypeError') {
+          device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true });
+        } else {
+          throw retryErr;
+        }
+      }
+    } else if (err?.name === 'NotFoundError') {
       throw new Error(
-        'No BLE watch selected. If your CB-STELLR is paired to iPhone Da Fit, disconnect it from iPhone Bluetooth first so Chrome/Mac can pair directly.'
+        'No BLE watch selected. If CB-STELLR is connected to iPhone Da Fit, disconnect it in iPhone Bluetooth Settings first so it becomes discoverable.'
       );
+    } else if (lowerMsg.includes('unauthorized') || lowerMsg.includes('permission') || (lowerMsg.includes('bluetooth') && lowerMsg.includes('off'))) {
+      throw new Error(
+        `Bluetooth permission/radio error (${msg}). Check iPhone Settings → Privacy & Security → Bluetooth → Bluefy is ON.`
+      );
+    } else {
+      throw new Error(msg ? `Bluetooth error: ${msg}` : 'Bluetooth scan was cancelled or denied by iOS Settings → Bluetooth.');
     }
-    throw err;
   }
 
   device.addEventListener('gattserverdisconnected', () => {
@@ -364,8 +387,8 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
 
   let battery = null;
   try {
-    const batService = await server.getPrimaryService('battery_service');
-    const batChar = await batService.getCharacteristic('battery_level');
+    const batService = await server.getPrimaryService(BLE_SERVICES.BATTERY);
+    const batChar = await batService.getCharacteristic(BLE_SERVICES.BATTERY_LEVEL);
     const batVal = await batChar.readValue();
     battery = batVal.getUint8(0);
   } catch (err) {
@@ -374,8 +397,8 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
 
   let hardwareModel = null;
   try {
-    const infoService = await server.getPrimaryService('device_information');
-    const modelChar = await infoService.getCharacteristic('model_number_string');
+    const infoService = await server.getPrimaryService(BLE_SERVICES.DEVICE_INFO);
+    const modelChar = await infoService.getCharacteristic(BLE_SERVICES.MODEL_NUMBER);
     const modelVal = await modelChar.readValue();
     hardwareModel = new TextDecoder().decode(modelVal).replace(/\0/g, '').trim();
   } catch (err) {
@@ -388,8 +411,8 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
     const subscribedSensors = [];
 
     try {
-      const hrService = await server.getPrimaryService('heart_rate');
-      const hrChar = await hrService.getCharacteristic('heart_rate_measurement');
+      const hrService = await server.getPrimaryService(BLE_SERVICES.HEART_RATE);
+      const hrChar = await hrService.getCharacteristic(BLE_SERVICES.HEART_RATE_MEASUREMENT);
       await hrChar.startNotifications();
       hrChar.addEventListener('characteristicvaluechanged', (event) => {
         const hr = parseHeartRatePacket(event.target.value);
@@ -403,8 +426,8 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
     }
 
     try {
-      const bpService = await server.getPrimaryService('blood_pressure');
-      const bpChar = await bpService.getCharacteristic('blood_pressure_measurement');
+      const bpService = await server.getPrimaryService(BLE_SERVICES.BLOOD_PRESSURE);
+      const bpChar = await bpService.getCharacteristic(BLE_SERVICES.BLOOD_PRESSURE_MEASUREMENT);
       await bpChar.startNotifications();
       bpChar.addEventListener('characteristicvaluechanged', (event) => {
         const bp = parseBloodPressurePacket(event.target.value);
@@ -423,8 +446,8 @@ export async function connectSmartwatchBLE({ onVitalsUpdate, onDisconnect, scanA
     }
 
     try {
-      const plxService = await server.getPrimaryService('pulse_oximeter');
-      for (const charUuid of ['plx_continuous_measurement', 'plx_spot_check_measurement']) {
+      const plxService = await server.getPrimaryService(BLE_SERVICES.PULSE_OXIMETER);
+      for (const charUuid of [BLE_SERVICES.PLX_CONTINUOUS, BLE_SERVICES.PLX_SPOT_CHECK]) {
         try {
           const plxChar = await plxService.getCharacteristic(charUuid);
           await plxChar.startNotifications();
