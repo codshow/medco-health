@@ -463,3 +463,23 @@ test('shows honest Bluetooth Browser Guide when Web Bluetooth is unavailable and
   expect(await screen.findByText(/Connected • Crossbeats CB-STELLR \(Da Fit\)/i)).toBeInTheDocument();
   expect(screen.getByText(/Lead II Live ECG Telemetry \(Synced @ 76 BPM\)/i)).toBeInTheDocument();
 });
+
+test('records Telemetry Snapshot Log at 1 log per second up to 60 logs for 1 minute', async () => {
+  jest.useFakeTimers();
+  try {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Vitals & Watch/i }));
+    completeDemoPatientLoginViaModal();
+
+    const demoBtn = await screen.findByRole('button', { name: /Start Demo Sync/i });
+    fireEvent.click(demoBtn);
+    expect(screen.getByText(/Telemetry Snapshot Log \(1\/60 records\)/i)).toBeInTheDocument();
+
+    act(() => {
+      jest.advanceTimersByTime(65000);
+    });
+    expect(screen.getByText(/Telemetry Snapshot Log \(60\/60 records\)/i)).toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
+});

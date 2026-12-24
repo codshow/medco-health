@@ -85,6 +85,7 @@ const PROTECTED_FEATURE_LABELS = {
 const SESSION_TIMEOUT_OPTIONS_MIN = [2, 15, 30];
 const SESSION_WARNING_SECONDS = 60;
 const LAST_ACTIVITY_STORAGE_KEY = 'medco_last_activity_at';
+const MAX_TELEMETRY_LOGS = 60; // 1 log per second for 1 minute (60 logs)
 
 function formatSessionCountdown(totalSecs) {
   const safe = Math.max(0, Math.floor(Number(totalSecs) || 0));
@@ -213,6 +214,8 @@ function App() {
     error: null
   });
   const bleStartSyncRef = useRef(null);
+  const lastLogMsRef = useRef(0);
+  const simTickRef = useRef(0);
   const [spikeMode, setSpikeMode] = useState(false);
   const [walkingSim, setWalkingSim] = useState(false);
   const [consecutiveAlerts, setConsecutiveAlerts] = useState(0);
@@ -776,7 +779,8 @@ function App() {
           const isBrandNew = Boolean(lastWebhookTsRef.current);
           lastWebhookTsRef.current = latest.timestamp;
           setVitals(latest);
-          setVitalsHistory((hist) => [...hist.slice(-29), latest]);
+          setVitalsHistory((hist) => [...hist.slice(-(MAX_TELEMETRY_LOGS - 1)), latest]);
+          lastLogMsRef.current = Date.now();
           setWatchStatus((prev) => ({
             connected: true,
             simulating: false,
@@ -827,30 +831,57 @@ function App() {
     }
   }, [vitals, watchStatus.connected, profile?.thresholds, addToast]);
 
-  // Live Smartwatch Telemetry Simulation Stream (fallback / demo mode)
+  // Live 1-Hz (1 log/second for 1 minute = 60 logs) Smartwatch Telemetry Stream
   useEffect(() => {
     if (!watchStatus.simulating || watchStatus.source === 'ble') return undefined;
 
     setWatchStatus((prev) => ({ ...prev, connected: true, disconnectedNotice: false }));
     const interval = setInterval(() => {
+      simTickRef.current += 1;
+      const shouldSyncBackend = simTickRef.current % 5 === 0;
       setVitals((prev) => {
         const next = generateSimulatedTelemetry(prev, spikeMode, walkingSim);
-        setVitalsHistory((hist) => [...hist.slice(-29), next]);
-        fetch(`${API_BASE}/api/vitals/sync`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...next, connected: true, deviceName: watchStatus.deviceName })
-        })
-          .then((r) => {
-            if (r.ok) setBackendOnline(true);
+        lastLogMsRef.current = Date.now();
+        setVitalsHistory((hist) => [...hist.slice(-(MAX_TELEMETRY_LOGS - 1)), next]);
+        if (shouldSyncBackend) {
+          fetch(`${API_BASE}/api/vitals/sync`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...next, connected: true, deviceName: watchStatus.deviceName })
           })
-          .catch(() => {});
+            .then((r) => {
+              if (r.ok) setBackendOnline(true);
+            })
+            .catch(() => {});
+        }
         return next;
       });
-    }, 2500);
+    }, 1000);
 
     return () => clearInterval(interval);
   }, [watchStatus.simulating, watchStatus.source, watchStatus.deviceName, spikeMode, walkingSim]);
+
+  // 1-Hz Rolling 60-Second Logger for Live BLE / Webhook Watch Streams (1 log/sec for 1 min)
+  useEffect(() => {
+    if (!watchStatus.connected || watchStatus.simulating) return undefined;
+    if (watchStatus.source !== 'ble' && watchStatus.source !== 'webhook') return undefined;
+    if (watchStatus.source === 'ble' && !watchStatus.syncing) return undefined;
+
+    const logInterval = setInterval(() => {
+      setVitals((curr) => {
+        const hasAnyReading = curr && (curr.heartRate !== null || curr.systolic !== null || curr.spo2 !== null);
+        if (!hasAnyReading) return curr;
+        const now = Date.now();
+        if (now - lastLogMsRef.current < 900) return curr;
+        lastLogMsRef.current = now;
+        const entry = { ...curr, timestamp: new Date(now).toISOString() };
+        setVitalsHistory((hist) => [...hist.slice(-(MAX_TELEMETRY_LOGS - 1)), entry]);
+        return curr;
+      });
+    }, 1000);
+
+    return () => clearInterval(logInterval);
+  }, [watchStatus.connected, watchStatus.simulating, watchStatus.source, watchStatus.syncing]);
 
   const featuresList = [
     { icon: <WatchIcon size={22} />, title: 'Vitals monitoring', image: '/images/feature-vitals.jpg', imagePos: 'center center', desc: 'Pair BLE smartwatches (0x180D / 0x1810) or push live health webhooks to 3D pods and Lead II ECG.' },
@@ -951,12 +982,16 @@ function App() {
         scanAllDevices,
         onVitalsUpdate: (partial) => {
           setVitals((prev) => {
+            const nowMs = Date.now();
             const next = {
               ...prev,
               ...partial,
-              timestamp: new Date().toISOString()
+              timestamp: new Date(nowMs).toISOString()
             };
-            setVitalsHistory((hist) => [...hist.slice(-29), next]);
+            if (nowMs - lastLogMsRef.current >= 900) {
+              lastLogMsRef.current = nowMs;
+              setVitalsHistory((hist) => [...hist.slice(-(MAX_TELEMETRY_LOGS - 1)), next]);
+            }
             return next;
           });
           setWatchStatus((prev) => ({ ...prev, packetCount: (prev.packetCount || 0) + 1 }));
@@ -1067,13 +1102,22 @@ function App() {
     setWatchStatus((prev) => {
       const nextSim = !prev.simulating;
       if (nextSim) {
-        setVitals((v) => ({
-          ...v,
-          steps: v.steps || 4280,
-          battery: v.battery || 86,
-          source: 'simulation',
-          timestamp: new Date().toISOString()
-        }));
+        setVitals((v) => {
+          const initSnap = {
+            ...v,
+            heartRate: v.heartRate ?? 72,
+            systolic: v.systolic ?? 120,
+            diastolic: v.diastolic ?? 78,
+            spo2: v.spo2 ?? 98,
+            steps: v.steps || 4280,
+            battery: v.battery || 86,
+            source: 'simulation',
+            timestamp: new Date().toISOString()
+          };
+          lastLogMsRef.current = Date.now();
+          setVitalsHistory((hist) => [...hist.slice(-(MAX_TELEMETRY_LOGS - 1)), initSnap]);
+          return initSnap;
+        });
         triggerWatchHandshakeVisual('MedCo Demo Watch', 'Streaming live HR, BP, SpO2 & ECG');
         sendDualUpdateEmail({
           userEmail: sessionIdentifier,
@@ -1184,7 +1228,8 @@ function App() {
       // Offline / local standalone sync
     }
     setVitals(finalSnapshot);
-    setVitalsHistory((hist) => [...hist.slice(-29), finalSnapshot]);
+    setVitalsHistory((hist) => [...hist.slice(-(MAX_TELEMETRY_LOGS - 1)), finalSnapshot]);
+    lastLogMsRef.current = Date.now();
     lastWebhookTsRef.current = finalSnapshot.timestamp;
     setWatchStatus((prev) => ({
       connected: true,
@@ -3594,6 +3639,10 @@ function App() {
           onDismissWatchError={() => setWatchStatus((prev) => ({ ...prev, error: null }))}
           onPingWatch={handlePingWatch}
           onSaveClinicalSnapshot={handleSaveClinicalSnapshot}
+          onClearHistory={() => {
+            setVitalsHistory([]);
+            addToast('Telemetry Snapshot Log cleared.', 'info');
+          }}
           onToggleDose={(doseKey, taken) => {
             handleToggleDose(doseKey, taken);
             addToast('Medication dose logged from Watch dashboard.', 'success');

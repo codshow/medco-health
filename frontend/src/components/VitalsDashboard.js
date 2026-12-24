@@ -203,6 +203,7 @@ export default function VitalsDashboard({
   onDismissWatchError,
   onPingWatch,
   onSaveClinicalSnapshot,
+  onClearHistory,
   onToggleDose,
   onTestWebhook,
   onNavigate,
@@ -546,15 +547,33 @@ export default function VitalsDashboard({
         )}
       </div>
 
-      {/* Historical Telemetry Log */}
+      {/* Historical Telemetry Log (1 log/sec for 1 minute = 60 logs rolling window) */}
       <div className="medco-surface tabular-nums" style={{ overflow: 'hidden' }}>
-        <div style={{ padding: '15px 20px', borderBottom: '1px solid var(--border-color)', fontWeight: 700, fontSize: '14.5px' }}>
-          Telemetry Snapshot Log ({vitalsHistory.length} records)
+        <div style={{ padding: '15px 20px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '14.5px', color: 'var(--text-heading)' }}>
+              Telemetry Snapshot Log ({vitalsHistory.length}/60 records)
+            </div>
+            <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+              1 log per second • Rolling 1-minute history (60 logs max)
+            </div>
+          </div>
+          {onClearHistory && vitalsHistory.length > 0 && (
+            <button
+              type="button"
+              className="medco-btn-login"
+              style={{ padding: '5px 12px', fontSize: '12px' }}
+              onClick={onClearHistory}
+            >
+              Clear Log
+            </button>
+          )}
         </div>
-        <div style={{ overflowX: 'auto' }}>
+        <div style={{ overflowX: 'auto', maxHeight: '380px', overflowY: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
-            <thead>
+            <thead style={{ position: 'sticky', top: 0, zIndex: 1 }}>
               <tr style={{ background: 'var(--bg-subtle)', textAlign: 'left', color: 'var(--text-muted)', fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                <th style={{ padding: '11px 14px' }}>#</th>
                 <th style={{ padding: '11px 18px' }}>Timestamp</th>
                 <th style={{ padding: '11px 18px' }}>Heart Rate</th>
                 <th style={{ padding: '11px 18px' }}>Blood Pressure</th>
@@ -564,23 +583,39 @@ export default function VitalsDashboard({
               </tr>
             </thead>
             <tbody>
-              {vitalsHistory.slice(-8).reverse().map((row, idx) => {
-                const rowAlert = evaluateVitalsAlert(row, customThresholds);
-                return (
-                  <tr key={idx} style={{ borderTop: '1px solid var(--border-color)' }}>
-                    <td style={{ padding: '10px 18px' }}>{new Date(row.timestamp).toLocaleTimeString()}</td>
-                    <td style={{ padding: '10px 18px', fontWeight: 600 }}>{row.heartRate} bpm</td>
-                    <td style={{ padding: '10px 18px', fontWeight: 600 }}>{row.systolic}/{row.diastolic} mmHg</td>
-                    <td style={{ padding: '10px 18px' }}>{row.spo2}%</td>
-                    <td style={{ padding: '10px 18px', textTransform: 'uppercase', fontSize: '11px', color: 'var(--text-muted)' }}>{row.source}</td>
-                    <td style={{ padding: '10px 18px' }}>
-                      <span className={`medco-status-chip ${rowAlert.isAbnormal ? 'danger' : 'online'}`}>
-                        {rowAlert.isAbnormal ? 'Flagged' : 'Normal'}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
+              {vitalsHistory.length === 0 ? (
+                <tr>
+                  <td colSpan={7} style={{ padding: '18px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
+                    No telemetry snapshots recorded yet. Connect a smartwatch or start syncing to capture 1 log/second (60 logs/minute).
+                  </td>
+                </tr>
+              ) : (
+                vitalsHistory.slice(-60).reverse().map((row, idx, arr) => {
+                  const rowAlert = evaluateVitalsAlert(row, customThresholds);
+                  const rowNo = arr.length - idx;
+                  return (
+                    <tr key={`${row.timestamp}-${idx}`} style={{ borderTop: '1px solid var(--border-color)' }}>
+                      <td style={{ padding: '10px 14px', color: 'var(--text-muted)', fontWeight: 700 }}>{rowNo}</td>
+                      <td style={{ padding: '10px 18px' }}>
+                        {new Date(row.timestamp).toLocaleTimeString([], { hour12: true, hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                      </td>
+                      <td style={{ padding: '10px 18px', fontWeight: 600 }}>{row.heartRate !== null && row.heartRate !== undefined ? `${row.heartRate} bpm` : '--'}</td>
+                      <td style={{ padding: '10px 18px', fontWeight: 600 }}>
+                        {row.systolic !== null && row.systolic !== undefined && row.diastolic !== null && row.diastolic !== undefined
+                          ? `${row.systolic}/${row.diastolic} mmHg`
+                          : '--/--'}
+                      </td>
+                      <td style={{ padding: '10px 18px' }}>{row.spo2 !== null && row.spo2 !== undefined ? `${row.spo2}%` : '--%'}</td>
+                      <td style={{ padding: '10px 18px', textTransform: 'uppercase', fontSize: '11px', color: 'var(--text-muted)' }}>{row.source}</td>
+                      <td style={{ padding: '10px 18px' }}>
+                        <span className={`medco-status-chip ${rowAlert.isAbnormal ? 'danger' : 'online'}`}>
+                          {rowAlert.isAbnormal ? 'Flagged' : 'Normal'}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
