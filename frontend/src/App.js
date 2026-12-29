@@ -166,6 +166,7 @@ function App() {
   const [authEmail, setAuthEmail] = useState('');
   const [authPhone, setAuthPhone] = useState('');
   const [authPassword, setAuthPassword] = useState('');
+  const [practitionerCode, setPractitionerCode] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [otpIsNewUser, setOtpIsNewUser] = useState(false);
@@ -571,7 +572,10 @@ function App() {
       })
       .catch(() => { if (active) setBackendOnline(false); });
 
-    fetch(`${API_BASE}/api/prescriptions`)
+    fetch(`${API_BASE}/api/prescriptions`, {
+      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+      credentials: 'include'
+    })
       .then((r) => r.json())
       .then((d) => {
         if (active && d?.success && Array.isArray(d.prescriptions) && d.prescriptions.length > 0) {
@@ -776,7 +780,10 @@ function App() {
     let active = true;
     const syncRemoteWatchWebhook = async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/vitals`, { credentials: 'include' });
+        const res = await fetch(`${API_BASE}/api/vitals`, {
+          headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+          credentials: 'include'
+        });
         if (!res.ok) return;
         const data = await res.json();
         const latest = data?.latest;
@@ -818,7 +825,7 @@ function App() {
       active = false;
       clearInterval(pollId);
     };
-  }, [isAuthenticated, currentView, watchBridgeModal, watchStatus.source, triggerWatchHandshakeVisual, addToast]);
+  }, [isAuthenticated, currentView, watchBridgeModal, watchStatus.source, sessionToken, triggerWatchHandshakeVisual, addToast]);
 
   // Consecutive Anomaly Escalation Watchdog (3+ consecutive spikes -> escalate + chime)
   useEffect(() => {
@@ -853,7 +860,8 @@ function App() {
         if (shouldSyncBackend) {
           fetch(`${API_BASE}/api/vitals/sync`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: patientHeaders(),
+            credentials: 'include',
             body: JSON.stringify({ ...next, connected: true, deviceName: watchStatus.deviceName })
           })
             .then((r) => {
@@ -866,7 +874,7 @@ function App() {
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [watchStatus.simulating, watchStatus.source, watchStatus.deviceName, spikeMode, walkingSim]);
+  }, [watchStatus.simulating, watchStatus.source, watchStatus.deviceName, spikeMode, walkingSim, patientHeaders]);
 
   // 1-Hz Rolling 60-Second Logger for Live BLE / Webhook Watch Streams (1 log/sec for 1 min)
   useEffect(() => {
@@ -1192,7 +1200,8 @@ function App() {
     setVisitTimeline((prev) => [entry, ...prev]);
     fetch(`${API_BASE}/api/vitals/sync`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: patientHeaders(),
+      credentials: 'include',
       body: JSON.stringify({ ...vitals, connected: watchStatus.connected, deviceName: watchStatus.deviceName })
     }).catch(() => {});
     sendDualUpdateEmail({
@@ -1726,7 +1735,8 @@ function App() {
     try {
       const res = await fetch(`${API_BASE}/api/appointments/${id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: patientHeaders(),
+        credentials: 'include',
         body: JSON.stringify({ status: 'Cancelled' })
       });
       if (!res.ok) throw new Error('Backend offline');
@@ -1748,7 +1758,8 @@ function App() {
     try {
       const res = await fetch(`${API_BASE}/api/appointments/${id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: patientHeaders(),
+        credentials: 'include',
         body: JSON.stringify({ date, timeSlot, status: 'Rescheduled' })
       });
       if (!res.ok) throw new Error('Backend offline');
@@ -1770,7 +1781,8 @@ function App() {
     try {
       const res = await fetch(`${API_BASE}/api/appointments/${id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: docHeaders(),
+        credentials: 'include',
         body: JSON.stringify({ status: 'Completed' })
       });
       if (!res.ok) throw new Error('Backend offline');
@@ -2059,7 +2071,8 @@ function App() {
     try {
       const res = await fetch(`${API_BASE}/api/prescriptions/refill`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: patientHeaders(),
+        credentials: 'include',
         body: JSON.stringify({ rxId: rx.rxId, patientName: rx.patientName, medication: medNames, email: sessionIdentifier })
       });
       if (!res.ok) throw new Error('Backend offline');
@@ -2400,7 +2413,8 @@ function App() {
           identifier: clean,
           otp: otpCode.trim(),
           method: 'otp',
-          role: selectedRole
+          role: selectedRole,
+          ...(selectedRole === 'doctor' && practitionerCode.trim() ? { practitionerCode: practitionerCode.trim() } : {})
         })
       });
       const data = await res.json();
@@ -2415,7 +2429,7 @@ function App() {
         typeof data.is_new_user === 'boolean' ? data.is_new_user : otpIsNewUser
       );
     } catch (err) {
-      const verified = verifyOtpStandalone({ identifier: clean, otp: otpCode.trim(), name: authName.trim(), role: selectedRole });
+      const verified = verifyOtpStandalone({ identifier: clean, otp: otpCode.trim(), name: authName.trim(), role: selectedRole, practitionerCode: practitionerCode.trim() });
       if (!verified.ok) {
         setLoginError(verified.error);
         return;
@@ -2528,7 +2542,8 @@ function App() {
           identifier: cleanEmail,
           phone: authPhone.trim(),
           password: authPassword,
-          role: selectedRole
+          role: selectedRole,
+          ...(selectedRole === 'doctor' ? { practitionerCode: practitionerCode.trim() } : {})
         })
       });
       const data = await res.json();
@@ -2543,7 +2558,7 @@ function App() {
         true
       );
     } catch (err) {
-      const localReg = registerStandalone({ name: cleanName, identifier: cleanEmail, password: authPassword, role: selectedRole });
+      const localReg = registerStandalone({ name: cleanName, identifier: cleanEmail, password: authPassword, role: selectedRole, practitionerCode: practitionerCode.trim() });
       if (!localReg.ok) {
         setLoginError(localReg.error);
         return;
@@ -3866,6 +3881,29 @@ function App() {
           }}
           overview={adminOverview}
           loadingOverview={adminLoading}
+          onToggleDoctorRole={async (identifier, action) => {
+            const effectiveAdminToken = adminAuth?.token || sessionToken;
+            try {
+              const res = await fetch(`${API_BASE}/api/admin/doctors/verify`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(effectiveAdminToken ? { Authorization: `Bearer ${effectiveAdminToken}` } : {})
+                },
+                credentials: 'include',
+                body: JSON.stringify({ identifier, action })
+              });
+              const data = await res.json();
+              if (!res.ok || !data?.success) {
+                addToast(data?.error || 'Could not update practitioner status.', 'error');
+                return;
+              }
+              addToast(`${identifier} ${action === 'revoke' ? 'revoked to Patient' : 'verified as Doctor'}.`, 'success');
+              loadAdminOverview();
+            } catch (err) {
+              addToast('Admin server unreachable.', 'error');
+            }
+          }}
         />
       )}
 
@@ -4051,6 +4089,7 @@ function App() {
       <TelehealthVideoModal
         session={activeVideoSession}
         vitals={vitals}
+        authToken={sessionToken || doctorAuth?.token}
         onClose={() => { setActiveVideoSession(null); addToast('Video consultation ended.', 'success'); }}
       />
 
@@ -4301,6 +4340,8 @@ function App() {
         setAuthPhone={setAuthPhone}
         authPassword={authPassword}
         setAuthPassword={setAuthPassword}
+        practitionerCode={practitionerCode}
+        setPractitionerCode={setPractitionerCode}
         showPwd={showPwd}
         setShowPwd={setShowPwd}
         otpSent={otpSent}

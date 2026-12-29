@@ -126,10 +126,14 @@ async function recordAndBroadcastEmail({ to, subject, eventType, summary, highli
 
 async function sendViaHttpsRelay({ relayUrl, cleanTo, subject, eventType, title, preheader, bodyLines = [], highlights = [], otpCode = null, receiptData = null, includeOwner = true, db, broadcastEvent }) {
   if (!relayUrl || typeof fetch !== 'function') return null;
+  const relaySecret = (process.env.MAIL_RELAY_SECRET || '').trim();
   try {
     const res = await fetch(relayUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(relaySecret ? { 'x-medco-relay-secret': relaySecret } : {})
+      },
       signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined,
       body: JSON.stringify({
         userEmail: cleanTo || OWNER_ADMIN_EMAIL,

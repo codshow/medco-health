@@ -20,7 +20,8 @@ export default function AdminPortalView({
   onSendBroadcastEmail,
   onLogoutAdmin,
   overview,
-  loadingOverview
+  loadingOverview,
+  onToggleDoctorRole
 }) {
   const [password, setPassword] = useState('');
   const [authErr, setAuthErr] = useState('');
@@ -129,13 +130,6 @@ export default function AdminPortalView({
 
             <button type="submit" disabled={submitting} className="medco-btn-primary" style={{ width: '100%' }}>
               <LockIcon size={14} /> {submitting ? 'Verifying Owner...' : 'Unlock Owner Admin Portal'}
-            </button>
-            <button
-              type="button"
-              className="medco-auth-demo-btn"
-              onClick={() => setPassword('MedCoAdmin@2026')}
-            >
-              Fill Default Owner Demo Password
             </button>
           </form>
         </div>
@@ -340,6 +334,7 @@ export default function AdminPortalView({
                   <th>Identifier / Email</th>
                   <th>Role</th>
                   <th>Created</th>
+                  <th>Practitioner Access</th>
                 </tr>
               </thead>
               <tbody>
@@ -353,6 +348,20 @@ export default function AdminPortalView({
                       </span>
                     </td>
                     <td className="tabular-nums">{u.createdAt ? new Date(u.createdAt).toLocaleDateString('en-IN') : '-'}</td>
+                    <td>
+                      {u.role !== 'admin' && onToggleDoctorRole ? (
+                        <button
+                          type="button"
+                          className="medco-btn-secondary"
+                          style={{ padding: '4px 10px', fontSize: '11.5px' }}
+                          onClick={() => onToggleDoctorRole(u.identifier, u.role === 'doctor' ? 'revoke' : 'approve')}
+                        >
+                          {u.role === 'doctor' ? 'Revoke Doctor' : 'Verify as Doctor'}
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>—</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

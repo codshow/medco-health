@@ -4,7 +4,7 @@ import { StethoscopeIcon, WatchIcon } from './Icons';
 
 const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:5001';
 
-export default function TelehealthVideoModal({ session, vitals, onClose }) {
+export default function TelehealthVideoModal({ session, vitals, authToken = null, onClose }) {
   const [micMuted, setMicMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -32,7 +32,11 @@ export default function TelehealthVideoModal({ session, vitals, onClose }) {
     const sendSignal = (type, payload) =>
       fetch(`${API_BASE}/api/webrtc/signal`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
+        },
+        credentials: 'include',
         body: JSON.stringify({
           roomId,
           type,
@@ -167,7 +171,7 @@ export default function TelehealthVideoModal({ session, vitals, onClose }) {
         streamRef.current = null;
       }
     };
-  }, [session, roomId, role]);
+  }, [session, roomId, role, authToken]);
 
   if (!session) return null;
 

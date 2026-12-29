@@ -22,7 +22,15 @@ services:
       - key: GROQ_API_KEY
         sync: false
       - key: CORS_ORIGIN
-        value: https://medco-health-q2p1-woad.vercel.app
+        value: https://medco-health.vercel.app,https://medco-health-q2p1-woad.vercel.app
+      - key: DOCTOR_INVITE_CODE
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: MAIL_RELAY_SECRET
+        sync: false
       - key: SMTP_HOST
         value: smtp.gmail.com
       - key: SMTP_PORT

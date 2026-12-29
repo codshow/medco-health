@@ -1,9 +1,30 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'medco-dev-secret-change-in-production-2026';
-const PAYMENT_SECRET = process.env.RAZORPAY_KEY_SECRET || 'medco-sandbox-razorpay-secret-2026';
+const isProdEnv = process.env.NODE_ENV === 'production';
+const rawJwtSecret = String(process.env.JWT_SECRET || '').trim();
+if (isProdEnv && (!rawJwtSecret || rawJwtSecret.length < 16 || rawJwtSecret === 'medco-dev-secret-change-in-production-2026')) {
+  throw new Error('FATAL: A strong JWT_SECRET (min 16 chars) environment variable is required when NODE_ENV=production.');
+}
+const JWT_SECRET = rawJwtSecret || 'medco-dev-secret-change-in-production-2026';
+const PAYMENT_SECRET = String(process.env.RAZORPAY_KEY_SECRET || '').trim() || 'medco-sandbox-razorpay-secret-2026';
 const SESSION_IDLE_MINUTES = Math.max(2, Number(process.env.SESSION_IDLE_MINUTES) || 15);
+
+function getCookieOptions(req) {
+  const isHttps = isProdEnv || Boolean(req?.secure) || String(req?.headers?.['x-forwarded-proto'] || '').toLowerCase() === 'https';
+  return {
+    httpOnly: true,
+    sameSite: isHttps ? 'none' : 'lax',
+    secure: Boolean(isHttps),
+    maxAge: 12 * 3600 * 1000
+  };
+}
+
+function isCallerPrivileged(user) {
+  if (!user) return false;
+  const id = String(user.identifier || '').trim().toLowerCase();
+  return user.role === 'doctor' || (user.role === 'admin' && id === ADMIN_EMAIL);
+}
 
 function signToken(payload, expiresIn = '12h') {
   return jwt.sign(payload, JWT_SECRET, { expiresIn });
@@ -150,6 +171,8 @@ function verifyPaymentSignature(orderId, paymentId, signature) {
 module.exports = {
   ADMIN_EMAIL,
   SESSION_IDLE_MINUTES,
+  getCookieOptions,
+  isCallerPrivileged,
   signToken,
   verifyToken,
   authenticateOptional,

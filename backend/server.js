@@ -9,6 +9,8 @@ const { isValidEmail, getSmtpConfig, dispatchEmail } = require('./mailer');
 const {
   ADMIN_EMAIL,
   SESSION_IDLE_MINUTES,
+  getCookieOptions,
+  isCallerPrivileged,
   signToken,
   authenticateOptional,
   requireAuth,
@@ -174,9 +176,9 @@ async function createApp({ dbFile } = {}) {
     .map((o) => o.trim())
     .filter(Boolean);
   const allowedOrigins = Array.from(new Set([
-    'http://localhost:3000',
-    'http://127.0.0.1:3000',
+    'https://medco-health.vercel.app',
     'https://medco-health-q2p1-woad.vercel.app',
+    ...(process.env.NODE_ENV !== 'production' ? ['http://localhost:3000', 'http://127.0.0.1:3000'] : []),
     ...envOrigins
   ]));
 
@@ -184,11 +186,11 @@ async function createApp({ dbFile } = {}) {
   app.use(express.json({ limit: '5mb' }));
   app.use(cors({
     origin: (origin, callback) => {
+      const isProd = process.env.NODE_ENV === 'production';
       if (
         !origin ||
         allowedOrigins.includes(origin) ||
-        /^https:\/\/medco-health[a-z0-9-]*\.vercel\.app$/i.test(origin) ||
-        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+        (!isProd && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))
       ) {
         return callback(null, true);
       }
@@ -196,6 +198,20 @@ async function createApp({ dbFile } = {}) {
     },
     credentials: true
   }));
+
+  function resolveScopedOwner(req, requestedOwner) {
+    const callerId = String(req.user?.identifier || '').trim().toLowerCase();
+    if (isCallerPrivileged(req) && requestedOwner) {
+      return String(requestedOwner).trim().toLowerCase();
+    }
+    return callerId || 'patient@medco.in';
+  }
+
+  function isValidPractitionerInvite(code) {
+    const configured = String(process.env.DOCTOR_INVITE_CODE || (process.env.NODE_ENV !== 'production' ? 'MEDCO-NMC-2026' : '')).trim();
+    if (!configured) return false;
+    return String(code || '').trim() === configured;
+  }
 
   const generalLimiter = createRateLimiter({ windowMs: 60000, max: 180 });
   const authLimiter = createRateLimiter({ windowMs: 60000, max: 35 });
@@ -270,7 +286,7 @@ async function createApp({ dbFile } = {}) {
     res.json({ success: true, rooms });
   });
 
-  app.post('/api/webrtc/signal', (req, res) => {
+  app.post('/api/webrtc/signal', requireAuth, (req, res) => {
     const { roomId, type, payload, sender, role, speciality, symptom } = req.body || {};
     if (!roomId || !type) {
       return res.status(400).json({ success: false, error: 'roomId and signal type are required.' });
@@ -304,7 +320,7 @@ async function createApp({ dbFile } = {}) {
 
   // Authentication Endpoints (bcryptjs + JWT + HttpOnly Cookie)
   app.post('/api/auth/register', authLimiter, async (req, res) => {
-    const { name, identifier, password, role: requestedRole, regId } = req.body || {};
+    const { name, identifier, password, role: requestedRole, regId, practitionerCode } = req.body || {};
     if (!identifier || !password || String(password).length < 6) {
       return res.status(400).json({ success: false, error: 'Valid identifier and password (min 6 chars) required.' });
     }
@@ -315,6 +331,12 @@ async function createApp({ dbFile } = {}) {
     }
 
     const cleanIdentifier = String(identifier).trim().toLowerCase();
+    if (requestedRole === 'doctor' && !isValidPractitionerInvite(practitionerCode)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Practitioner invite code required to register as a Doctor. Register as a Patient or ask Owner Admin to approve your account.'
+      });
+    }
     const resolvedRole = cleanIdentifier === ADMIN_EMAIL
       ? 'admin'
       : requestedRole === 'doctor'
@@ -337,7 +359,7 @@ async function createApp({ dbFile } = {}) {
       ...(resolvedRegId ? { regId: resolvedRegId } : {})
     });
 
-    res.cookie('medco_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 12 * 3600 * 1000 });
+    res.cookie('medco_token', token, getCookieOptions(req));
     await db.logAudit({ actor: user.identifier, role: resolvedRole, action: 'USER_REGISTER', detail: `New ${resolvedRole} registered` });
     dispatchEmail({
       to: user.identifier,
@@ -435,7 +457,7 @@ async function createApp({ dbFile } = {}) {
   });
 
   app.post('/api/auth/login', authLimiter, async (req, res) => {
-    const { email, identifier, name, password, otp, method, provider, googleAccessToken, role: requestedRole } = req.body || {};
+    const { email, identifier, name, password, otp, method, provider, googleAccessToken, role: requestedRole, practitionerCode } = req.body || {};
     const isProd = process.env.NODE_ENV === 'production';
     const rawTarget = identifier || email || (provider ? `${String(provider).toLowerCase()}.user@medco.in` : '');
     let target = String(rawTarget).trim().toLowerCase();
@@ -474,9 +496,18 @@ async function createApp({ dbFile } = {}) {
 
     let user = await db.findUserByIdentifier(target);
     const isNewUser = !user;
+    const hasInviteCode = isValidPractitionerInvite(practitionerCode);
+    const isVerifiedDoctorAccount = Boolean(user && user.role === 'doctor') || target === 'doctor@medco.in';
+    if (requestedRole === 'doctor' && target !== ADMIN_EMAIL && !isVerifiedDoctorAccount && !hasInviteCode) {
+      return res.status(403).json({
+        success: false,
+        error: 'Doctor Portal requires verified practitioner credentials, clinic invite code, or Owner Admin approval.'
+      });
+    }
+
     const resolvedSeedRole = target === ADMIN_EMAIL
       ? 'admin'
-      : requestedRole === 'doctor'
+      : requestedRole === 'doctor' && (isVerifiedDoctorAccount || hasInviteCode)
       ? 'doctor'
       : 'patient';
     const resolvedRegId = resolvedSeedRole === 'doctor' ? 'NMC-IND-48291' : null;
@@ -491,25 +522,25 @@ async function createApp({ dbFile } = {}) {
       if (record) otpStore.delete(target);
       if (!user) {
         user = await db.createUser({ name: verifiedSocialName || target, identifier: target, passwordHash: null, role: resolvedSeedRole, regId: resolvedRegId });
-      } else if (requestedRole === 'doctor' && target !== ADMIN_EMAIL && user.role !== 'doctor') {
+      } else if (requestedRole === 'doctor' && target !== ADMIN_EMAIL && (hasInviteCode || target === 'doctor@medco.in') && user.role !== 'doctor') {
         user = (await db.updateUserRole(target, 'doctor', user.regId || 'NMC-IND-48291')) || user;
       }
     } else if (provider) {
       if (!user) {
         user = await db.createUser({ name: verifiedSocialName || `${provider} User`, identifier: target, passwordHash: null, role: resolvedSeedRole, regId: resolvedRegId });
-      } else if (requestedRole === 'doctor' && target !== ADMIN_EMAIL && user.role !== 'doctor') {
+      } else if (requestedRole === 'doctor' && target !== ADMIN_EMAIL && (hasInviteCode || target === 'doctor@medco.in') && user.role !== 'doctor') {
         user = (await db.updateUserRole(target, 'doctor', user.regId || 'NMC-IND-48291')) || user;
       }
     } else {
       if (!user || !user.passwordHash || !bcrypt.compareSync(String(password || ''), user.passwordHash)) {
         return res.status(401).json({ success: false, error: 'Invalid email/phone or password. Please check credentials or Sign up.' });
       }
-      if (requestedRole === 'doctor' && target !== ADMIN_EMAIL && user.role !== 'doctor') {
+      if (requestedRole === 'doctor' && target !== ADMIN_EMAIL && hasInviteCode && user.role !== 'doctor') {
         user = (await db.updateUserRole(target, 'doctor', user.regId || 'NMC-IND-48291')) || user;
       }
     }
 
-    const role = target === ADMIN_EMAIL ? 'admin' : (requestedRole === 'doctor' ? 'doctor' : (user?.role || 'patient'));
+    const role = target === ADMIN_EMAIL ? 'admin' : (user?.role || 'patient');
     const token = signToken({
       id: user?.id || target,
       identifier: target,
@@ -518,7 +549,7 @@ async function createApp({ dbFile } = {}) {
       ...(user?.regId ? { regId: user.regId } : {})
     });
 
-    res.cookie('medco_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 12 * 3600 * 1000 });
+    res.cookie('medco_token', token, getCookieOptions(req));
     await db.logAudit({ actor: target, role, action: 'USER_LOGIN', detail: `Authenticated via ${method || provider || 'password'}` });
 
     dispatchEmail({
@@ -574,7 +605,7 @@ async function createApp({ dbFile } = {}) {
       role: 'admin'
     });
 
-    res.cookie('medco_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 12 * 3600 * 1000 });
+    res.cookie('medco_token', token, getCookieOptions(req));
     await db.logAudit({ actor: cleanEmail, role: 'admin', action: 'ADMIN_LOGIN', detail: 'Owner Admin Portal unlocked' });
 
     dispatchEmail({
@@ -630,7 +661,7 @@ async function createApp({ dbFile } = {}) {
       regId: user.regId
     });
 
-    res.cookie('medco_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 12 * 3600 * 1000 });
+    res.cookie('medco_token', token, getCookieOptions(req));
     await db.logAudit({ actor: user.identifier, role: 'doctor', action: 'DOCTOR_LOGIN', detail: 'Doctor Portal unlocked' });
 
     dispatchEmail({
@@ -671,22 +702,22 @@ async function createApp({ dbFile } = {}) {
       role: req.user.role,
       ...(req.user.regId ? { regId: req.user.regId } : {})
     });
-    res.cookie('medco_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 12 * 3600 * 1000 });
+    res.cookie('medco_token', token, getCookieOptions(req));
     return res.json({ success: true, token, sessionTimeoutMinutes: SESSION_IDLE_MINUTES });
   });
 
   app.post('/api/auth/logout', (req, res) => {
-    res.clearCookie('medco_token');
+    res.clearCookie('medco_token', { ...getCookieOptions(req), maxAge: 0 });
     return res.json({ success: true });
   });
 
   // Smartwatch Telemetry Sync Endpoints
-  app.get('/api/vitals', async (req, res) => {
+  app.get('/api/vitals', requireAuth, async (req, res) => {
     const data = await db.getVitals();
     res.json({ success: true, ...data });
   });
 
-  app.post('/api/vitals/sync', async (req, res) => {
+  app.post('/api/vitals/sync', requireAuth, async (req, res) => {
     const { heartRate, systolic, diastolic, spo2, steps, battery, source, deviceName, connected } = req.body || {};
     const existing = await db.getVitals();
     const snapshot = {
@@ -813,8 +844,21 @@ async function createApp({ dbFile } = {}) {
 
   // Prescriptions & Refill Endpoints
   app.get('/api/prescriptions', async (req, res) => {
-    const prescriptions = await db.getPrescriptions();
-    res.json({ success: true, prescriptions });
+    if (!req.user?.identifier) {
+      return res.json({ success: true, prescriptions: [] });
+    }
+    const allRx = await db.getPrescriptions();
+    if (isCallerPrivileged(req)) {
+      return res.json({ success: true, prescriptions: allRx });
+    }
+    const callerEmail = String(req.user.identifier || '').trim().toLowerCase();
+    const callerName = String(req.user.name || '').trim().toLowerCase();
+    const scoped = allRx.filter((rx) => {
+      const rxEmail = String(rx.patientEmail || rx.email || '').trim().toLowerCase();
+      const rxPatient = String(rx.patientName || '').trim().toLowerCase();
+      return (rxEmail && rxEmail === callerEmail) || (!rxEmail && callerName && rxPatient === callerName);
+    });
+    return res.json({ success: true, prescriptions: scoped });
   });
 
   app.post('/api/prescriptions', requireDoctor, async (req, res) => {
@@ -846,13 +890,13 @@ async function createApp({ dbFile } = {}) {
     res.status(201).json({ success: true, prescription: saved });
   });
 
-  app.post('/api/prescriptions/refill', async (req, res) => {
+  app.post('/api/prescriptions/refill', requireAuth, async (req, res) => {
     const { rxId, patientName, medication, email } = req.body || {};
     const request = {
       id: 'REF-' + Date.now(),
       rxId: rxId || 'RX-1001',
-      patientName: patientName || 'MedCo Patient',
-      email: email || req.user?.identifier || null,
+      patientName: patientName || req.user?.name || 'MedCo Patient',
+      email: isCallerPrivileged(req) ? (email || req.user?.identifier) : req.user.identifier,
       medication: medication || 'Prescribed Medication',
       status: 'Pending',
       requestedAt: new Date().toISOString()
@@ -916,7 +960,7 @@ async function createApp({ dbFile } = {}) {
     res.json({ success: true, payments });
   });
 
-  app.post('/api/payments/create-order', (req, res) => {
+  app.post('/api/payments/create-order', requireAuth, (req, res) => {
     const { amount, bookingMeta } = req.body || {};
     const isPmjay = Boolean(bookingMeta?.pmjayClaim) && Number(amount) === 0;
     if (!isPmjay && (!amount || Number(amount) <= 0)) {
@@ -926,7 +970,7 @@ async function createApp({ dbFile } = {}) {
     res.json({ success: true, order });
   });
 
-  app.post('/api/ayushman/verify', async (req, res) => {
+  app.post('/api/ayushman/verify', requireAuth, async (req, res) => {
     const { abhaNumber = '', abhaAddress = '', pmjayCardId = '', beneficiaryName = 'MedCo Patient' } = req.body || {};
     const digits = String(abhaNumber || '').replace(/\D/g, '');
     const cleanCard = String(pmjayCardId || '').trim().toUpperCase();
@@ -970,7 +1014,7 @@ async function createApp({ dbFile } = {}) {
     });
   });
 
-  app.post('/api/payments/verify', async (req, res) => {
+  app.post('/api/payments/verify', requireAuth, async (req, res) => {
     const {
       orderId,
       paymentId,
@@ -1093,7 +1137,7 @@ async function createApp({ dbFile } = {}) {
     return res.json({ success: true, appointments: scoped });
   });
 
-  app.post('/api/appointments', async (req, res) => {
+  app.post('/api/appointments', requireAuth, async (req, res) => {
     const { patientName, date, selectedDoctor, timeSlot } = req.body || {};
     if (!patientName || !String(patientName).trim()) {
       return res.status(400).json({ success: false, error: 'Patient name is required.' });
@@ -1119,7 +1163,7 @@ async function createApp({ dbFile } = {}) {
     const explicitOwner = isValidEmail(req.body?.ownerEmail) ? String(req.body.ownerEmail).trim().toLowerCase() : null;
     const contactEmail = isValidEmail(req.body?.contact) ? String(req.body.contact).trim().toLowerCase() : null;
     const userEmail = isValidEmail(req.user?.identifier) ? String(req.user.identifier).trim().toLowerCase() : null;
-    const resolvedOwnerEmail = explicitOwner || contactEmail || userEmail || null;
+    const resolvedOwnerEmail = isCallerPrivileged(req) ? (explicitOwner || contactEmail || userEmail || null) : (userEmail || contactEmail || null);
 
     const booking = {
       id: 'MC-' + Date.now(),
@@ -1154,7 +1198,7 @@ async function createApp({ dbFile } = {}) {
     res.json({ success: true, booking });
   });
 
-  app.patch('/api/appointments/:id', async (req, res) => {
+  app.patch('/api/appointments/:id', requireAuth, async (req, res) => {
     const { id } = req.params;
     const { status, date, timeSlot } = req.body || {};
     if (date) {
@@ -1165,6 +1209,16 @@ async function createApp({ dbFile } = {}) {
     }
     const existingList = await db.getAppointments();
     const target = existingList.find((a) => String(a.id) === String(id));
+    if (!target) {
+      return res.status(404).json({ success: false, error: 'Appointment not found.' });
+    }
+    const callerId = String(req.user?.identifier || '').trim().toLowerCase();
+    const ownsAppt =
+      String(target.ownerEmail || '').trim().toLowerCase() === callerId ||
+      String(target.contact || '').trim().toLowerCase() === callerId;
+    if (!isCallerPrivileged(req) && !ownsAppt) {
+      return res.status(403).json({ success: false, error: 'Not authorized to modify this appointment.' });
+    }
     if (target && date && timeSlot) {
       const conflict = existingList.some(
         (a) =>
@@ -1212,9 +1266,9 @@ async function createApp({ dbFile } = {}) {
   });
 
   // User Notification Outbox & Admin Governance Endpoints
-  app.get('/api/emails', async (req, res) => {
+  app.get('/api/emails', requireAuth, async (req, res) => {
     const isAdmin = req.user?.role === 'admin' && String(req.user?.identifier || '').toLowerCase() === ADMIN_EMAIL;
-    const filterTo = isAdmin ? null : (req.user?.identifier || req.query.email || null);
+    const filterTo = isAdmin ? null : req.user.identifier;
     const emails = await db.getEmailLogs(filterTo);
     const smtp = getSmtpConfig();
     res.json({
@@ -1261,6 +1315,27 @@ async function createApp({ dbFile } = {}) {
       emailLogs,
       auditLogs
     });
+  });
+
+  app.post('/api/admin/doctors/verify', requireAdmin, async (req, res) => {
+    const { identifier, action = 'approve', regId = 'NMC-IND-48291' } = req.body || {};
+    const cleanId = String(identifier || '').trim().toLowerCase();
+    if (!cleanId || cleanId === ADMIN_EMAIL) {
+      return res.status(400).json({ success: false, error: 'Provide a valid non-admin user identifier.' });
+    }
+    const existing = await db.findUserByIdentifier(cleanId);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'User account not found.' });
+    }
+    const nextRole = action === 'revoke' ? 'patient' : 'doctor';
+    const updated = await db.updateUserRole(cleanId, nextRole, nextRole === 'doctor' ? regId : null);
+    await db.logAudit({
+      actor: req.user.identifier,
+      role: 'admin',
+      action: nextRole === 'doctor' ? 'DOCTOR_VERIFIED' : 'DOCTOR_REVOKED',
+      detail: `${cleanId} -> ${nextRole}${nextRole === 'doctor' ? ` (${regId})` : ''}`
+    });
+    return res.json({ success: true, user: updated });
   });
 
   app.post('/api/admin/email/broadcast', requireAdmin, async (req, res) => {
@@ -1353,9 +1428,9 @@ async function createApp({ dbFile } = {}) {
   });
 
   // Unified Dual-Email Update Trigger (sends to both user email and owner kumarishav1456@gmail.com)
-  app.post('/api/notifications/update', async (req, res) => {
+  app.post('/api/notifications/update', requireAuth, async (req, res) => {
     const { userEmail, subject, eventType = 'CLINICAL_UPDATE', title, summary, highlights = [], receiptData = null } = req.body || {};
-    const cleanUser = String(userEmail || req.user?.identifier || '').trim().toLowerCase();
+    const cleanUser = String(isCallerPrivileged(req) ? (userEmail || req.user?.identifier || '') : (req.user?.identifier || userEmail || '')).trim().toLowerCase();
     const cleanSubject = String(subject || '').trim();
     if (!cleanSubject) {
       return res.status(400).json({ success: false, error: 'subject is required.' });
@@ -1381,14 +1456,14 @@ async function createApp({ dbFile } = {}) {
   });
 
   // Patient Profile, Allergies & Wearable Webhook Bridge
-  app.get('/api/profile', async (req, res) => {
-    const ownerId = req.user?.identifier || req.query.ownerId || 'patient@medco.in';
+  app.get('/api/profile', requireAuth, async (req, res) => {
+    const ownerId = resolveScopedOwner(req, req.query.ownerId);
     const profile = await db.getProfile(ownerId);
     res.json({ success: true, profile });
   });
 
-  app.put('/api/profile', async (req, res) => {
-    const ownerId = req.user?.identifier || req.body?.ownerId || 'patient@medco.in';
+  app.put('/api/profile', requireAuth, async (req, res) => {
+    const ownerId = resolveScopedOwner(req, req.body?.ownerId);
     const profile = await db.upsertProfile(ownerId, req.body || {});
     dispatchEmail({
       to: isValidEmail(ownerId) ? ownerId : ADMIN_EMAIL,
@@ -1445,14 +1520,14 @@ async function createApp({ dbFile } = {}) {
     return res.json({ success: true, profile });
   });
 
-  app.get('/api/prescriptions/adherence', async (req, res) => {
-    const ownerId = req.user?.identifier || req.query.ownerId || 'patient@medco.in';
+  app.get('/api/prescriptions/adherence', requireAuth, async (req, res) => {
+    const ownerId = resolveScopedOwner(req, req.query.ownerId);
     const adherence = await db.getAdherence(ownerId);
     res.json({ success: true, adherence });
   });
 
-  app.post('/api/prescriptions/adherence', async (req, res) => {
-    const ownerId = req.user?.identifier || req.body?.ownerId || 'patient@medco.in';
+  app.post('/api/prescriptions/adherence', requireAuth, async (req, res) => {
+    const ownerId = resolveScopedOwner(req, req.body?.ownerId);
     const { doseKey, taken } = req.body || {};
     if (!doseKey) {
       return res.status(400).json({ success: false, error: 'doseKey is required.' });

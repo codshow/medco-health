@@ -58,15 +58,31 @@ function buildHtml({ title, preheader, bodyLines = [], highlights = [], otpCode 
 }
 
 module.exports = async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  const origin = String(req.headers.origin || '').trim();
+  const allowedOrigins = new Set([
+    'https://medco-health.vercel.app',
+    'https://medco-health-q2p1-woad.vercel.app',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    ...String(process.env.CORS_ORIGIN || '').split(',').map((s) => s.trim()).filter(Boolean)
+  ]);
+  if (origin && allowedOrigins.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-medco-relay-secret');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
   }
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
+
+  const requiredSecret = String(process.env.MAIL_RELAY_SECRET || '').trim();
+  if (requiredSecret && req.headers['x-medco-relay-secret'] !== requiredSecret) {
+    return res.status(403).json({ success: false, error: 'Invalid mail relay authorization.' });
   }
 
   const {
@@ -82,9 +98,12 @@ module.exports = async function handler(req, res) {
     receiptData = null,
     includeOwner = true
   } = req.body || {};
-  const cleanSubject = String(subject || '').trim();
+  const cleanSubject = String(subject || '').trim().slice(0, 200);
   if (!cleanSubject) {
     return res.status(400).json({ success: false, error: 'subject is required' });
+  }
+  if (Array.isArray(bodyLines) && bodyLines.length > 20) {
+    return res.status(400).json({ success: false, error: 'Too many bodyLines.' });
   }
 
   const smtpUser = (process.env.SMTP_USER || process.env.SMTP_EMAIL || '').trim();

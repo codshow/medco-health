@@ -67,6 +67,8 @@ export default function AuthModal({
   setAuthPhone,
   authPassword,
   setAuthPassword,
+  practitionerCode,
+  setPractitionerCode,
   showPwd,
   setShowPwd,
   otpSent,
@@ -419,6 +421,14 @@ export default function AuthModal({
                             First time here! Complete your details below to create your MedCo account.
                           </div>
                         )}
+                        {selectedRole === 'doctor' && (
+                          <input
+                            value={practitionerCode || ''}
+                            onChange={(e) => setPractitionerCode && setPractitionerCode(e.target.value)}
+                            placeholder="Clinic / NMC Invite Code (for new Doctor accounts)"
+                            className="medco-input"
+                          />
+                        )}
                         <input
                           required={Boolean(otpIsNewUser)}
                           value={authName}
@@ -612,6 +622,20 @@ export default function AuthModal({
                           </div>
                         </div>
                       </div>
+
+                      {selectedRole === 'doctor' && (
+                        <div>
+                          <label className="medco-auth-label" htmlFor="medco-reg-invite">Clinic / NMC Invite Code *</label>
+                          <input
+                            id="medco-reg-invite"
+                            required
+                            value={practitionerCode || ''}
+                            onChange={(e) => setPractitionerCode && setPractitionerCode(e.target.value)}
+                            placeholder="Enter verified clinic invite code"
+                            className="medco-input"
+                          />
+                        </div>
+                      )}
 
                       <div className="medco-auth-quick-grid">
                         <button

@@ -135,7 +135,7 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     });
     assert.equal(forbiddenDoc.status, 403);
 
-    // 4. Doctor login & authorized mutations (seeded + custom registered doctor + OTP doctor)
+    // 4. Doctor login & privilege escalation protection
     const docLoginRes = await requestApp(app, 'POST', '/api/doctor/login', {
       body: { email: 'doctor@medco.in', password: 'MedCo@2026' }
     });
@@ -143,8 +143,14 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.equal(docLoginRes.json.doctor.role, 'doctor');
     const doctorToken = docLoginRes.json.token;
 
+    // Self-service doctor signup without clinic invite code MUST be blocked (403)
+    const blockedDocReg = await requestApp(app, 'POST', '/api/auth/register', {
+      body: { name: 'Fake Doctor', identifier: 'fake@medco.in', password: 'Password123', role: 'doctor' }
+    });
+    assert.equal(blockedDocReg.status, 403);
+
     const customDocReg = await requestApp(app, 'POST', '/api/auth/register', {
-      body: { name: 'Dr. Mehta', identifier: 'drmehta@medco.in', password: 'Password123', role: 'doctor' }
+      body: { name: 'Dr. Mehta', identifier: 'drmehta@medco.in', password: 'Password123', role: 'doctor', practitionerCode: 'MEDCO-NMC-2026' }
     });
     assert.equal(customDocReg.status, 201);
     assert.equal(customDocReg.json.role, 'doctor');
@@ -156,7 +162,7 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.equal(customDocLogin.json.doctor.role, 'doctor');
 
     const otpDocLogin = await requestApp(app, 'POST', '/api/auth/login', {
-      body: { identifier: 'dr.otp@medco.in', name: 'Dr. OTP', otp: '123456', method: 'otp', role: 'doctor' }
+      body: { identifier: 'dr.otp@medco.in', name: 'Dr. OTP', otp: '123456', method: 'otp', role: 'doctor', practitionerCode: 'MEDCO-NMC-2026' }
     });
     assert.equal(otpDocLogin.status, 200);
     assert.equal(otpDocLogin.json.role, 'doctor');
@@ -168,8 +174,14 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.equal(statusUpdateRes.status, 200);
     assert.equal(statusUpdateRes.json.available, false);
 
-    // 5. Smartwatch vitals sync & anomaly alert
+    // 5. Smartwatch vitals sync & anomaly alert (requires auth)
+    const unauthVitals = await requestApp(app, 'POST', '/api/vitals/sync', {
+      body: { heartRate: 80 }
+    });
+    assert.equal(unauthVitals.status, 401);
+
     const vitalsRes = await requestApp(app, 'POST', '/api/vitals/sync', {
+      headers: { Authorization: `Bearer ${patientToken}` },
       body: { heartRate: 124, systolic: 152, diastolic: 96, spo2: 96, source: 'ble' }
     });
     assert.equal(vitalsRes.status, 200);
@@ -177,23 +189,27 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
 
     // 6. Appointment past-date guard & double-booking conflict guard
     const pastApptRes = await requestApp(app, 'POST', '/api/appointments', {
+      headers: { Authorization: `Bearer ${patientToken}` },
       body: { patientName: 'Test Patient', date: '2020-01-01' }
     });
     assert.equal(pastApptRes.status, 400);
 
     const futureDate = new Date(Date.now() + 86400000).toISOString().split('T')[0];
     const appt1 = await requestApp(app, 'POST', '/api/appointments', {
+      headers: { Authorization: `Bearer ${patientToken}` },
       body: { patientName: 'Test Patient', selectedDoctor: 'Dr. Shailesh Singla', date: futureDate, timeSlot: '10:00 AM - 10:30 AM' }
     });
     assert.equal(appt1.status, 200);
 
     const apptConflict = await requestApp(app, 'POST', '/api/appointments', {
+      headers: { Authorization: `Bearer ${patientToken}` },
       body: { patientName: 'Other Patient', selectedDoctor: 'Dr. Shailesh Singla', date: futureDate, timeSlot: '10:00 AM - 10:30 AM' }
     });
     assert.equal(apptConflict.status, 409);
 
-    // 7. Payment order & HMAC signature verification
+    // 7. Payment order & HMAC signature verification (requires auth)
     const orderRes = await requestApp(app, 'POST', '/api/payments/create-order', {
+      headers: { Authorization: `Bearer ${patientToken}` },
       body: { amount: 499 }
     });
     assert.equal(orderRes.status, 200);
@@ -201,12 +217,14 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     const paymentId = 'pay_test_999';
 
     const badVerify = await requestApp(app, 'POST', '/api/payments/verify', {
+      headers: { Authorization: `Bearer ${patientToken}` },
       body: { orderId: order.orderId, paymentId, signature: 'tampered_sig' }
     });
     assert.equal(badVerify.status, 400);
 
     const validSig = generatePaymentSignature(order.orderId, paymentId);
     const goodVerify = await requestApp(app, 'POST', '/api/payments/verify', {
+      headers: { Authorization: `Bearer ${patientToken}` },
       body: { orderId: order.orderId, paymentId, signature: validSig }
     });
     assert.equal(goodVerify.status, 200);
@@ -237,6 +255,7 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
 
     // 10. WebRTC signaling rooms & appointment cancel/reschedule
     await requestApp(app, 'POST', '/api/webrtc/signal', {
+      headers: { Authorization: `Bearer ${patientToken}` },
       body: { roomId: 'MC-ROOM-7777', type: 'room_joined', sender: 'Rahul', speciality: 'Cardiology' }
     });
     const roomsRes = await requestApp(app, 'GET', '/api/webrtc/rooms');
@@ -244,20 +263,23 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.equal(roomsRes.json.rooms[0].roomId, 'MC-ROOM-7777');
 
     const cancelRes = await requestApp(app, 'PATCH', `/api/appointments/${appt1.json.booking.id}`, {
+      headers: { Authorization: `Bearer ${patientToken}` },
       body: { status: 'Cancelled' }
     });
     assert.equal(cancelRes.status, 200);
     assert.equal(cancelRes.json.booking.status, 'Cancelled');
 
-    // 11. Patient profile allergies & medication adherence
+    // 11. Patient profile allergies & medication adherence (owner-scoped)
     const profRes = await requestApp(app, 'PUT', '/api/profile', {
-      body: { ownerId: 'patient@medco.in', allergies: ['Aspirin', 'Sulfa'] }
+      headers: { Authorization: `Bearer ${patientToken}` },
+      body: { ownerId: 'testpatient@medco.in', allergies: ['Aspirin', 'Sulfa'] }
     });
     assert.equal(profRes.status, 200);
     assert.deepEqual(profRes.json.profile.allergies, ['Aspirin', 'Sulfa']);
 
     const adhRes = await requestApp(app, 'POST', '/api/prescriptions/adherence', {
-      body: { ownerId: 'patient@medco.in', doseKey: 'RX-2026-1042-0', taken: true }
+      headers: { Authorization: `Bearer ${patientToken}` },
+      body: { ownerId: 'testpatient@medco.in', doseKey: 'RX-2026-1042-0', taken: true }
     });
     assert.equal(adhRes.status, 200);
     assert.equal(adhRes.json.adherence['RX-2026-1042-0'], true);
@@ -310,6 +332,7 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.ok(broadcastRes.json.sentCount >= 3);
 
     const dualNotifyRes = await requestApp(app, 'POST', '/api/notifications/update', {
+      headers: { Authorization: `Bearer ${patientToken}` },
       body: {
         userEmail: 'testpatient@medco.in',
         subject: 'Smartwatch Clinical Summary',
@@ -321,6 +344,7 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.deepEqual(dualNotifyRes.json.emailedTo, ['testpatient@medco.in', 'kumarishav1456@gmail.com']);
 
     const abhaVerifyRes = await requestApp(app, 'POST', '/api/ayushman/verify', {
+      headers: { Authorization: `Bearer ${patientToken}` },
       body: { abhaNumber: '91482173901248', abhaAddress: 'rahul@abdm', pmjayCardId: 'PMJAY-WB-2026-8419' }
     });
     assert.equal(abhaVerifyRes.status, 200);
@@ -328,11 +352,13 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.equal(abhaVerifyRes.json.abhaNumber, '91-4821-7390-1248');
 
     const pmjayOrderRes = await requestApp(app, 'POST', '/api/payments/create-order', {
+      headers: { Authorization: `Bearer ${patientToken}` },
       body: { amount: 0, bookingMeta: { pmjayClaim: true } }
     });
     assert.equal(pmjayOrderRes.status, 200);
     const pmjayPayId = 'pay_pmjay_001';
     const pmjayVerifyRes = await requestApp(app, 'POST', '/api/payments/verify', {
+      headers: { Authorization: `Bearer ${patientToken}` },
       body: {
         orderId: pmjayOrderRes.json.order.orderId,
         paymentId: pmjayPayId,
@@ -347,10 +373,28 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     assert.equal(pmjayVerifyRes.json.payment.amount, 0);
     assert.equal(pmjayVerifyRes.json.payment.status, 'PM-JAY Cashless Approved');
 
-    // Per-user privacy scoping on appointments & payments
+    // Per-user privacy scoping on appointments, prescriptions & payments
     const unauthAppts = await requestApp(app, 'GET', '/api/appointments');
     assert.equal(unauthAppts.status, 200);
     assert.equal(unauthAppts.json.appointments.length, 0);
+
+    const unauthRx = await requestApp(app, 'GET', '/api/prescriptions');
+    assert.equal(unauthRx.status, 200);
+    assert.equal(unauthRx.json.prescriptions.length, 0);
+
+    const adminApproveDoc = await requestApp(app, 'POST', '/api/admin/doctors/verify', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { identifier: 'testpatient@medco.in', action: 'approve', regId: 'NMC-IND-99100' }
+    });
+    assert.equal(adminApproveDoc.status, 200);
+    assert.equal(adminApproveDoc.json.user.role, 'doctor');
+
+    const adminRevokeDoc = await requestApp(app, 'POST', '/api/admin/doctors/verify', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { identifier: 'testpatient@medco.in', action: 'revoke' }
+    });
+    assert.equal(adminRevokeDoc.status, 200);
+    assert.equal(adminRevokeDoc.json.user.role, 'patient');
 
     const unauthPay = await requestApp(app, 'GET', '/api/payments');
     assert.equal(unauthPay.status, 200);

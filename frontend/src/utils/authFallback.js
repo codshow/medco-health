@@ -9,30 +9,34 @@ const EMAIL_OUTBOX_KEY = 'medco_standalone_emails';
 
 export const OWNER_ADMIN_EMAIL = 'kumarishav1456@gmail.com';
 
-const SEEDED_ACCOUNTS = {
-  [OWNER_ADMIN_EMAIL]: {
-    id: 'admin-owner',
-    name: 'Rishav Kumar (Owner Admin)',
-    identifier: OWNER_ADMIN_EMAIL,
-    password: 'MedCoAdmin@2026',
-    role: 'admin'
-  },
-  'patient@medco.in': {
-    id: 'pat-rahul',
-    name: 'Rahul Sharma',
-    identifier: 'patient@medco.in',
-    password: 'Patient@2026',
-    role: 'patient'
-  },
-  'doctor@medco.in': {
-    id: 'doc-sharma',
-    name: 'Dr. Sharma',
-    identifier: 'doctor@medco.in',
-    password: 'MedCo@2026',
-    role: 'doctor',
-    regId: 'NMC-IND-48291'
-  }
-};
+const SEEDED_ACCOUNTS = process.env.NODE_ENV !== 'production'
+  ? {
+      [OWNER_ADMIN_EMAIL]: {
+        id: 'admin-owner',
+        name: 'Rishav Kumar (Owner Admin)',
+        identifier: OWNER_ADMIN_EMAIL,
+        password: 'MedCoAdmin@2026',
+        role: 'admin'
+      },
+      'patient@medco.in': {
+        id: 'pat-rahul',
+        name: 'Rahul Sharma',
+        identifier: 'patient@medco.in',
+        password: 'Patient@2026',
+        role: 'patient'
+      },
+      'doctor@medco.in': {
+        id: 'doc-sharma',
+        name: 'Dr. Sharma',
+        identifier: 'doctor@medco.in',
+        password: 'MedCo@2026',
+        role: 'doctor',
+        regId: 'NMC-IND-48291'
+      }
+    }
+  : {};
+
+const DEMO_INVITE_CODE = process.env.NODE_ENV !== 'production' ? 'MEDCO-NMC-2026' : '';
 
 function readAccounts() {
   try {
@@ -63,19 +67,23 @@ export function checkIdentifierStandalone(rawIdentifier) {
   };
 }
 
-export function registerStandalone({ name, identifier, password, role = 'patient' }) {
+export function registerStandalone({ name, identifier, password, role = 'patient', practitionerCode = '' }) {
   const clean = String(identifier || '').trim().toLowerCase();
   const accounts = readAccounts();
   if (accounts[clean]) {
     return { ok: false, error: 'Account already exists. Please log in.' };
   }
+  if (role === 'doctor' && (!DEMO_INVITE_CODE || String(practitionerCode || '').trim() !== DEMO_INVITE_CODE)) {
+    return { ok: false, error: 'Practitioner invite code required to register as a Doctor.' };
+  }
+  const resolvedRole = role === 'doctor' ? 'doctor' : 'patient';
   const user = {
     id: `local-${Date.now()}`,
     name: String(name || clean).trim(),
     identifier: clean,
     password: String(password),
-    role,
-    ...(role === 'doctor' ? { regId: 'NMC-IND-48291' } : {})
+    role: resolvedRole,
+    ...(resolvedRole === 'doctor' ? { regId: 'NMC-IND-48291' } : {})
   };
   accounts[clean] = user;
   writeAccounts(accounts);
@@ -109,7 +117,7 @@ export function requestOtpStandalone(rawIdentifier) {
   return { otp, is_new_user: !accounts[clean] };
 }
 
-export function verifyOtpStandalone({ identifier, otp, name, role = 'patient' }) {
+export function verifyOtpStandalone({ identifier, otp, name, role = 'patient', practitionerCode = '' }) {
   const clean = String(identifier || '').trim().toLowerCase();
   const code = String(otp || '').trim();
   let matched = code === '123456';
@@ -130,28 +138,30 @@ export function verifyOtpStandalone({ identifier, otp, name, role = 'patient' })
   const accounts = readAccounts();
   let acc = accounts[clean];
   const isNew = !acc;
+  const hasInvite = Boolean(DEMO_INVITE_CODE && String(practitionerCode || '').trim() === DEMO_INVITE_CODE);
+  if (role === 'doctor' && acc?.role !== 'doctor' && !hasInvite && clean !== 'doctor@medco.in') {
+    return { ok: false, error: 'Doctor access requires verified practitioner status or invite code.' };
+  }
   if (!acc) {
+    const nextRole = role === 'doctor' && (hasInvite || clean === 'doctor@medco.in') ? 'doctor' : 'patient';
     acc = {
       id: `local-${Date.now()}`,
       name: String(name || clean.split('@')[0] || 'MedCo User').trim(),
       identifier: clean,
       password: null,
-      role,
-      ...(role === 'doctor' ? { regId: 'NMC-IND-48291' } : {})
+      role: nextRole,
+      ...(nextRole === 'doctor' ? { regId: 'NMC-IND-48291' } : {})
     };
-    accounts[clean] = acc;
-    writeAccounts(accounts);
-  } else if (role === 'doctor' && clean !== OWNER_ADMIN_EMAIL && acc.role !== 'doctor') {
-    acc = { ...acc, role: 'doctor', regId: acc.regId || 'NMC-IND-48291' };
     accounts[clean] = acc;
     writeAccounts(accounts);
   }
   return { ok: true, isNew, user: { id: acc.id, name: acc.name, identifier: acc.identifier, role: acc.role, regId: acc.regId } };
 }
 
-export function socialLoginStandalone({ provider = 'Google', identifier, name, role = 'patient' }) {
+export function socialLoginStandalone({ provider = 'Google', identifier, name, role = 'patient', practitionerCode = '' }) {
   const clean = String(identifier || `${provider.toLowerCase()}.user@medco.in`).trim().toLowerCase();
-  const effectiveRole = clean === OWNER_ADMIN_EMAIL ? 'admin' : role;
+  const hasInvite = Boolean(DEMO_INVITE_CODE && String(practitionerCode || '').trim() === DEMO_INVITE_CODE);
+  const effectiveRole = clean === OWNER_ADMIN_EMAIL ? 'admin' : (role === 'doctor' && (hasInvite || clean === 'doctor@medco.in') ? 'doctor' : 'patient');
   const accounts = readAccounts();
   let acc = accounts[clean];
   const isNew = !acc;
@@ -164,10 +174,6 @@ export function socialLoginStandalone({ provider = 'Google', identifier, name, r
       role: effectiveRole,
       ...(effectiveRole === 'doctor' ? { regId: 'NMC-IND-48291' } : {})
     };
-    accounts[clean] = acc;
-    writeAccounts(accounts);
-  } else if (effectiveRole === 'doctor' && clean !== OWNER_ADMIN_EMAIL && acc.role !== 'doctor') {
-    acc = { ...acc, role: 'doctor', regId: acc.regId || 'NMC-IND-48291' };
     accounts[clean] = acc;
     writeAccounts(accounts);
   }
