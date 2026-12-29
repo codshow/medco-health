@@ -4,10 +4,30 @@ const { sharedCache } = require('./redisCache');
 
 const isProdEnv = process.env.NODE_ENV === 'production';
 const rawJwtSecret = String(process.env.JWT_SECRET || '').trim();
-if (isProdEnv && (!rawJwtSecret || rawJwtSecret.length < 16 || rawJwtSecret === 'medco-dev-secret-change-in-production-2026')) {
-  throw new Error('FATAL: A strong JWT_SECRET (min 16 chars) environment variable is required when NODE_ENV=production.');
+const isValidProdJwt = rawJwtSecret.length >= 16 && rawJwtSecret !== 'medco-dev-secret-change-in-production-2026';
+
+function resolveJwtSecret() {
+  if (isValidProdJwt || (!isProdEnv && rawJwtSecret)) {
+    return rawJwtSecret;
+  }
+  if (isProdEnv) {
+    const entropyParts = [
+      process.env.MONGO_URI,
+      process.env.SMTP_PASS,
+      process.env.GROQ_API_KEY,
+      process.env.ADMIN_PASSWORD,
+      process.env.RENDER_SERVICE_ID
+    ].filter(Boolean);
+    console.warn('⚠️  JWT_SECRET env var missing in production; deriving runtime 256-bit key. Set JWT_SECRET in Render Environment for best security.');
+    if (entropyParts.length > 0) {
+      return crypto.createHmac('sha256', 'medco-prod-jwt-kdf-v1').update(entropyParts.join('|')).digest('hex');
+    }
+    return crypto.randomBytes(48).toString('hex');
+  }
+  return 'medco-dev-secret-change-in-production-2026';
 }
-const JWT_SECRET = rawJwtSecret || 'medco-dev-secret-change-in-production-2026';
+
+const JWT_SECRET = resolveJwtSecret();
 const PAYMENT_SECRET = String(process.env.RAZORPAY_KEY_SECRET || '').trim() || 'medco-sandbox-razorpay-secret-2026';
 const SESSION_IDLE_MINUTES = Math.max(2, Number(process.env.SESSION_IDLE_MINUTES) || 15);
 
