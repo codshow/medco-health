@@ -2,10 +2,18 @@ require('dotenv').config();
 const os = require('os');
 const express = require('express');
 const cors = require('cors');
-const bcrypt = require('bcryptjs');
 const Groq = require('groq-sdk');
 const { DatabaseStore } = require('./db');
 const { isValidEmail, getSmtpConfig, dispatchEmail } = require('./mailer');
+const { hashPassword, verifyPassword, needsRehash, hasNativeArgon2 } = require('./passwordHasher');
+const { sharedCache } = require('./redisCache');
+const { logStructured } = require('./logger');
+const { parseTraceParent, createSpan, endSpan, getTelemetrySummary } = require('./telemetry');
+const { breakers, getAllBreakerStatuses } = require('./circuitBreaker');
+const { brotliCompressionMiddleware } = require('./compressionMiddleware');
+const { idempotencyMiddleware } = require('./idempotencyMiddleware');
+const { jobQueue } = require('./jobQueue');
+const { runAutomatedBackup, listBackups } = require('./backupService');
 const {
   ADMIN_EMAIL,
   SESSION_IDLE_MINUTES,
@@ -152,13 +160,40 @@ function analyzeLabReportText(fileName = '', extractedText = '', base64Data = ''
 
 async function createApp({ dbFile } = {}) {
   const app = express();
+  app.set('trust proxy', 1);
   const db = new DatabaseStore();
   await db.init(dbFile);
 
   const groq = process.env.GROQ_API_KEY ? new Groq({ apiKey: process.env.GROQ_API_KEY }) : null;
   const sseClients = new Set();
-  const otpStore = new Map();
-  const webrtcRooms = new Map();
+
+  function paginateArray(items = [], query = {}) {
+    const safeItems = Array.isArray(items) ? items : [];
+    const total = safeItems.length;
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 50));
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const start = (page - 1) * limit;
+    return {
+      items: safeItems.slice(start, start + limit),
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNext: page < totalPages,
+        hasPrev: page > 1
+      }
+    };
+  }
+
+  // Schedule non-blocking daily SQLite/JSON automated backups
+  if (process.env.MEDCO_DISABLE_AUTO_BACKUP !== '1') {
+    const backupTimer = setInterval(() => {
+      runAutomatedBackup(db);
+    }, 24 * 60 * 60 * 1000);
+    backupTimer.unref?.();
+  }
 
   function broadcastEvent(event, payload) {
     const packet = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
@@ -183,7 +218,43 @@ async function createApp({ dbFile } = {}) {
   ]));
 
   app.use(securityHeadersMiddleware);
+  app.use(brotliCompressionMiddleware);
   app.use(express.json({ limit: '5mb' }));
+  app.use((req, res, next) => {
+    const { traceId, parentSpanId } = parseTraceParent(req.headers.traceparent);
+    const span = createSpan(`${req.method} ${req.path}`, {
+      traceId,
+      parentSpanId,
+      attributes: { method: req.method, path: req.path }
+    });
+    res.setHeader('X-Trace-Id', span.traceId);
+    res.setHeader('traceparent', `00-${span.traceId}-${span.spanId}-01`);
+
+    const timeoutMs = Math.max(3000, Number(process.env.API_REQUEST_TIMEOUT_MS) || 15000);
+    if (req.path !== '/api/events') {
+      res.setTimeout(timeoutMs, () => {
+        if (!res.headersSent) {
+          res.status(504).json({ success: false, error: 'Request timed out.' });
+        }
+      });
+    }
+
+    res.on('finish', () => {
+      const doneSpan = endSpan(span, { status: res.statusCode }, res.statusCode);
+      if (process.env.NODE_ENV === 'production' || process.env.MEDCO_LOG_REQUESTS === '1') {
+        logStructured('info', 'http_request', {
+          traceId: doneSpan.traceId,
+          spanId: doneSpan.spanId,
+          method: req.method,
+          path: req.path,
+          status: res.statusCode,
+          durationMs: doneSpan.durationMs,
+          userRole: req.user?.role || 'guest'
+        });
+      }
+    });
+    next();
+  });
   app.use(cors({
     origin: (origin, callback) => {
       const isProd = process.env.NODE_ENV === 'production';
@@ -213,11 +284,12 @@ async function createApp({ dbFile } = {}) {
     return String(code || '').trim() === configured;
   }
 
-  const generalLimiter = createRateLimiter({ windowMs: 60000, max: 180 });
-  const authLimiter = createRateLimiter({ windowMs: 60000, max: 35 });
+  const generalLimiter = createRateLimiter({ windowMs: 60000, max: 180, prefix: 'rl_general' });
+  const authLimiter = createRateLimiter({ windowMs: 60000, max: 35, prefix: 'rl_auth' });
 
   app.use('/api', generalLimiter);
   app.use(authenticateOptional);
+  app.use('/api', idempotencyMiddleware);
 
   app.get('/', (req, res) => {
     res.json({
@@ -250,6 +322,13 @@ async function createApp({ dbFile } = {}) {
       aiConfigured: Boolean(process.env.GROQ_API_KEY),
       connectedClients: sseClients.size,
       sessionTimeoutMinutes: SESSION_IDLE_MINUTES,
+      passwordHashAlgorithm: hasNativeArgon2() ? 'argon2id' : 'scrypt',
+      compression: 'br/gzip',
+      cache: sharedCache.getStats(),
+      telemetry: getTelemetrySummary(),
+      circuits: getAllBreakerStatuses(),
+      jobQueue: jobQueue.getStats(),
+      backups: listBackups(db).length,
       lanIp,
       timestamp: new Date().toISOString()
     });
@@ -280,31 +359,35 @@ async function createApp({ dbFile } = {}) {
     });
   });
 
-  // Real-Time WebRTC Signaling & Active Rooms Registry
-  app.get('/api/webrtc/rooms', (req, res) => {
-    const rooms = Array.from(webrtcRooms.values()).filter((r) => r.status === 'active');
+  // Real-Time WebRTC Signaling & Active Rooms Registry (backed by Redis/sharedCache)
+  app.get('/api/webrtc/rooms', async (req, res) => {
+    const roomsObj = (await sharedCache.getJson('webrtc:rooms')) || {};
+    const rooms = Object.values(roomsObj).filter((r) => r.status === 'active');
     res.json({ success: true, rooms });
   });
 
-  app.post('/api/webrtc/signal', requireAuth, (req, res) => {
+  app.post('/api/webrtc/signal', requireAuth, async (req, res) => {
     const { roomId, type, payload, sender, role, speciality, symptom } = req.body || {};
     if (!roomId || !type) {
       return res.status(400).json({ success: false, error: 'roomId and signal type are required.' });
     }
 
-    if (type === 'room_joined') {
-      webrtcRooms.set(roomId, {
-        roomId,
-        patientName: sender || 'MedCo Patient',
-        speciality: speciality || 'General Physician',
-        symptom: symptom || 'Live Video Consultation',
-        status: 'active',
-        createdAt: new Date().toISOString()
-      });
-      broadcastEvent('webrtc_rooms_updated', { rooms: Array.from(webrtcRooms.values()).filter((r) => r.status === 'active') });
-    } else if (type === 'room_ended') {
-      webrtcRooms.delete(roomId);
-      broadcastEvent('webrtc_rooms_updated', { rooms: Array.from(webrtcRooms.values()).filter((r) => r.status === 'active') });
+    if (type === 'room_joined' || type === 'room_ended') {
+      const roomsObj = (await sharedCache.getJson('webrtc:rooms')) || {};
+      if (type === 'room_joined') {
+        roomsObj[roomId] = {
+          roomId,
+          patientName: sender || 'MedCo Patient',
+          speciality: speciality || 'General Physician',
+          symptom: symptom || 'Live Video Consultation',
+          status: 'active',
+          createdAt: new Date().toISOString()
+        };
+      } else {
+        delete roomsObj[roomId];
+      }
+      await sharedCache.setJson('webrtc:rooms', roomsObj, 3600);
+      broadcastEvent('webrtc_rooms_updated', { rooms: Object.values(roomsObj).filter((r) => r.status === 'active') });
     }
 
     broadcastEvent('webrtc_signal', {
@@ -343,7 +426,7 @@ async function createApp({ dbFile } = {}) {
       ? 'doctor'
       : 'patient';
     const resolvedRegId = resolvedRole === 'doctor' ? (regId || 'NMC-IND-48291') : null;
-    const passwordHash = bcrypt.hashSync(String(password), 10);
+    const passwordHash = hashPassword(password);
     const user = await db.createUser({
       name: name || identifier,
       identifier: cleanIdentifier,
@@ -419,7 +502,7 @@ async function createApp({ dbFile } = {}) {
     }
     const existing = await db.findUserByIdentifier(clean);
     const otp = String(Math.floor(100000 + Math.random() * 900000));
-    otpStore.set(clean, { otp, expiresAt: Date.now() + 5 * 60 * 1000 });
+    await sharedCache.setJson(`otp:${clean}`, { otp, expiresAt: Date.now() + 5 * 60 * 1000 }, 300);
 
     let otpMailRecord = null;
     if (isEmail) {
@@ -477,17 +560,21 @@ async function createApp({ dbFile } = {}) {
     if (provider === 'Google') {
       if (googleAccessToken) {
         try {
-          const gRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-            headers: { Authorization: `Bearer ${googleAccessToken}` }
+          const gProfile = await breakers.googleOAuth.exec(async () => {
+            const gRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+              headers: { Authorization: `Bearer ${googleAccessToken}` },
+              signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined
+            });
+            const data = await gRes.json();
+            if (!gRes.ok || !data?.email) {
+              throw new Error('Invalid or expired Google OAuth access token.');
+            }
+            return data;
           });
-          const gProfile = await gRes.json();
-          if (!gRes.ok || !gProfile?.email) {
-            return res.status(401).json({ success: false, error: 'Invalid or expired Google OAuth access token.' });
-          }
           target = String(gProfile.email).trim().toLowerCase();
           verifiedSocialName = gProfile.name || verifiedSocialName || target.split('@')[0];
         } catch (err) {
-          return res.status(401).json({ success: false, error: 'Could not verify Google OAuth token with Google.' });
+          return res.status(401).json({ success: false, error: err?.message || 'Could not verify Google OAuth token with Google.' });
         }
       } else if (isProd) {
         return res.status(401).json({ success: false, error: 'Google OAuth verification token is required in production.' });
@@ -513,13 +600,13 @@ async function createApp({ dbFile } = {}) {
     const resolvedRegId = resolvedSeedRole === 'doctor' ? 'NMC-IND-48291' : null;
 
     if (method === 'otp') {
-      const record = otpStore.get(target);
+      const record = await sharedCache.getJson(`otp:${target}`);
       const allowDemoOtp = !isProd && String(otp) === '123456';
       const validOtp = (record && record.otp === String(otp) && Date.now() <= record.expiresAt) || allowDemoOtp;
       if (!validOtp) {
         return res.status(401).json({ success: false, error: 'Invalid or expired OTP.' });
       }
-      if (record) otpStore.delete(target);
+      if (record) await sharedCache.del(`otp:${target}`);
       if (!user) {
         user = await db.createUser({ name: verifiedSocialName || target, identifier: target, passwordHash: null, role: resolvedSeedRole, regId: resolvedRegId });
       } else if (requestedRole === 'doctor' && target !== ADMIN_EMAIL && (hasInviteCode || target === 'doctor@medco.in') && user.role !== 'doctor') {
@@ -532,8 +619,11 @@ async function createApp({ dbFile } = {}) {
         user = (await db.updateUserRole(target, 'doctor', user.regId || 'NMC-IND-48291')) || user;
       }
     } else {
-      if (!user || !user.passwordHash || !bcrypt.compareSync(String(password || ''), user.passwordHash)) {
+      if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
         return res.status(401).json({ success: false, error: 'Invalid email/phone or password. Please check credentials or Sign up.' });
+      }
+      if (needsRehash(user.passwordHash)) {
+        await db.updateUserPasswordHash(target, hashPassword(password));
       }
       if (requestedRole === 'doctor' && target !== ADMIN_EMAIL && hasInviteCode && user.role !== 'doctor') {
         user = (await db.updateUserRole(target, 'doctor', user.regId || 'NMC-IND-48291')) || user;
@@ -594,8 +684,11 @@ async function createApp({ dbFile } = {}) {
     }
 
     const user = await db.findUserByIdentifier(cleanEmail);
-    if (!user || !user.passwordHash || !bcrypt.compareSync(password, user.passwordHash)) {
+    if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
       return res.status(401).json({ success: false, error: 'Invalid Owner Admin password.' });
+    }
+    if (needsRehash(user.passwordHash)) {
+      await db.updateUserPasswordHash(cleanEmail, hashPassword(password));
     }
 
     const token = signToken({
@@ -642,15 +735,18 @@ async function createApp({ dbFile } = {}) {
         user = await db.createUser({
           name: 'Dr. Sharma',
           identifier: 'doctor@medco.in',
-          passwordHash: bcrypt.hashSync(demoDocPassword, 10),
+          passwordHash: hashPassword(demoDocPassword),
           role: 'doctor',
           regId: 'NMC-IND-48291'
         });
       } else if (user.role !== 'doctor') {
         user = (await db.updateUserRole('doctor@medco.in', 'doctor', 'NMC-IND-48291')) || user;
       }
-    } else if (!user || user.role !== 'doctor' || !user.passwordHash || !bcrypt.compareSync(password, user.passwordHash)) {
+    } else if (!user || user.role !== 'doctor' || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
       return res.status(401).json({ success: false, error: 'Invalid practitioner credentials.' });
+    }
+    if (user?.passwordHash && needsRehash(user.passwordHash)) {
+      await db.updateUserPasswordHash(cleanEmail, hashPassword(password));
     }
 
     const token = signToken({
@@ -713,8 +809,11 @@ async function createApp({ dbFile } = {}) {
 
   // Smartwatch Telemetry Sync Endpoints
   app.get('/api/vitals', requireAuth, async (req, res) => {
+    const cached = await sharedCache.getJson('vitals:latest');
+    if (cached) return res.json({ success: true, ...cached });
     const data = await db.getVitals();
-    res.json({ success: true, ...data });
+    await sharedCache.setJson('vitals:latest', data, 10);
+    return res.json({ success: true, ...data });
   });
 
   app.post('/api/vitals/sync', requireAuth, async (req, res) => {
@@ -734,6 +833,7 @@ async function createApp({ dbFile } = {}) {
     };
 
     await db.saveVitals(snapshot);
+    await sharedCache.del('vitals:latest');
 
     const isAbnormal =
       snapshot.heartRate > 110 ||
@@ -754,10 +854,10 @@ async function createApp({ dbFile } = {}) {
       broadcastEvent('vitals_alert', { snapshot, alert });
       const recipient = req.user?.identifier || req.body?.email;
       if (isValidEmail(recipient)) {
+        const lastSent = Number(await sharedCache.getJson(`vitals_mail:${recipient}`)) || 0;
         const now = Date.now();
-        const lastSent = otpStore.get(`vitals_mail:${recipient}`) || 0;
         if (now - lastSent > 5 * 60 * 1000) {
-          otpStore.set(`vitals_mail:${recipient}`, now);
+          await sharedCache.setJson(`vitals_mail:${recipient}`, now, 300);
           dispatchEmail({
             to: recipient,
             subject: 'MedCo Smartwatch Alert: Abnormal Vitals Reading',
@@ -785,7 +885,8 @@ async function createApp({ dbFile } = {}) {
   // Patients & Doctor Portal Endpoints (Protected by requireDoctor on mutations)
   app.get('/api/patients', requireDoctor, async (req, res) => {
     const patients = await db.getPatients();
-    res.json({ success: true, patients });
+    const { items, pagination } = paginateArray(patients, req.query);
+    res.json({ success: true, patients: items, pagination });
   });
 
   app.post('/api/patients', requireDoctor, async (req, res) => {
@@ -813,14 +914,18 @@ async function createApp({ dbFile } = {}) {
   });
 
   app.get('/api/doctor/status', async (req, res) => {
-    const available = await db.getDoctorAvailable();
-    const refillRequests = await db.getRefillRequests();
-    res.json({ success: true, available, refillRequests });
+    const cached = await sharedCache.getJson('doctor:status');
+    if (cached) return res.json({ success: true, ...cached });
+    const [available, refillRequests] = await Promise.all([db.getDoctorAvailable(), db.getRefillRequests()]);
+    const payload = { available, refillRequests };
+    await sharedCache.setJson('doctor:status', payload, 15);
+    return res.json({ success: true, ...payload });
   });
 
   app.post('/api/doctor/status', requireDoctor, async (req, res) => {
     const { available } = req.body || {};
     const next = await db.setDoctorAvailable(available);
+    await sharedCache.del('doctor:status');
     await db.logAudit({ actor: req.user.identifier, role: 'doctor', action: 'DUTY_STATUS', detail: `Set status to ${next ? 'Available' : 'Off-Duty'}` });
     broadcastEvent('doctor_status_changed', { available: next });
     dispatchEmail({
@@ -845,20 +950,24 @@ async function createApp({ dbFile } = {}) {
   // Prescriptions & Refill Endpoints
   app.get('/api/prescriptions', async (req, res) => {
     if (!req.user?.identifier) {
-      return res.json({ success: true, prescriptions: [] });
+      return res.json({ success: true, prescriptions: [], pagination: { page: 1, limit: 50, total: 0, totalPages: 1, hasNext: false, hasPrev: false } });
     }
-    const allRx = await db.getPrescriptions();
-    if (isCallerPrivileged(req)) {
-      return res.json({ success: true, prescriptions: allRx });
+    let allRx = await sharedCache.getJson('rx:all');
+    if (!allRx) {
+      allRx = await db.getPrescriptions();
+      await sharedCache.setJson('rx:all', allRx, 20);
     }
-    const callerEmail = String(req.user.identifier || '').trim().toLowerCase();
-    const callerName = String(req.user.name || '').trim().toLowerCase();
-    const scoped = allRx.filter((rx) => {
-      const rxEmail = String(rx.patientEmail || rx.email || '').trim().toLowerCase();
-      const rxPatient = String(rx.patientName || '').trim().toLowerCase();
-      return (rxEmail && rxEmail === callerEmail) || (!rxEmail && callerName && rxPatient === callerName);
-    });
-    return res.json({ success: true, prescriptions: scoped });
+    const list = isCallerPrivileged(req)
+      ? allRx
+      : allRx.filter((rx) => {
+          const callerEmail = String(req.user.identifier || '').trim().toLowerCase();
+          const callerName = String(req.user.name || '').trim().toLowerCase();
+          const rxEmail = String(rx.patientEmail || rx.email || '').trim().toLowerCase();
+          const rxPatient = String(rx.patientName || '').trim().toLowerCase();
+          return (rxEmail && rxEmail === callerEmail) || (!rxEmail && callerName && rxPatient === callerName);
+        });
+    const { items, pagination } = paginateArray(list, req.query);
+    return res.json({ success: true, prescriptions: items, pagination });
   });
 
   app.post('/api/prescriptions', requireDoctor, async (req, res) => {
@@ -867,6 +976,7 @@ async function createApp({ dbFile } = {}) {
       return res.status(400).json({ success: false, error: 'rxId, patientName, and medications are required.' });
     }
     const saved = await db.addPrescription(req.body);
+    await sharedCache.del('rx:all');
     await db.logAudit({ actor: req.user.identifier, role: 'doctor', action: 'RX_ISSUED', detail: `Issued ${rxId} for ${patientName}` });
     broadcastEvent('prescription_issued', saved);
     const rxRecipient = req.body?.patientEmail || req.body?.email || (isValidEmail(patientName) ? patientName : 'patient@medco.in');
@@ -953,11 +1063,12 @@ async function createApp({ dbFile } = {}) {
   app.get('/api/payments', async (req, res) => {
     const isPrivileged = req.user?.role === 'doctor' || (req.user?.role === 'admin' && String(req.user?.identifier || '').toLowerCase() === ADMIN_EMAIL);
     if (!req.user?.identifier && !isPrivileged) {
-      return res.json({ success: true, payments: [] });
+      return res.json({ success: true, payments: [], pagination: { page: 1, limit: 50, total: 0, totalPages: 1, hasNext: false, hasPrev: false } });
     }
     const filterEmail = isPrivileged ? null : req.user.identifier;
     const payments = await db.getPayments(filterEmail);
-    res.json({ success: true, payments });
+    const { items, pagination } = paginateArray(payments, req.query);
+    return res.json({ success: true, payments: items, pagination });
   });
 
   app.post('/api/payments/create-order', requireAuth, (req, res) => {
@@ -1123,10 +1234,11 @@ async function createApp({ dbFile } = {}) {
     const all = await db.getAppointments();
     const isPrivileged = req.user?.role === 'doctor' || (req.user?.role === 'admin' && String(req.user?.identifier || '').toLowerCase() === ADMIN_EMAIL);
     if (isPrivileged) {
-      return res.json({ success: true, appointments: all });
+      const { items, pagination } = paginateArray(all, req.query);
+      return res.json({ success: true, appointments: items, pagination });
     }
     if (!req.user?.identifier) {
-      return res.json({ success: true, appointments: [] });
+      return res.json({ success: true, appointments: [], pagination: { page: 1, limit: 50, total: 0, totalPages: 1, hasNext: false, hasPrev: false } });
     }
     const callerId = String(req.user.identifier).trim().toLowerCase();
     const scoped = all.filter(
@@ -1134,7 +1246,8 @@ async function createApp({ dbFile } = {}) {
         String(a.ownerEmail || '').trim().toLowerCase() === callerId ||
         String(a.contact || '').trim().toLowerCase() === callerId
     );
-    return res.json({ success: true, appointments: scoped });
+    const { items, pagination } = paginateArray(scoped, req.query);
+    return res.json({ success: true, appointments: items, pagination });
   });
 
   app.post('/api/appointments', requireAuth, async (req, res) => {
@@ -1270,12 +1383,14 @@ async function createApp({ dbFile } = {}) {
     const isAdmin = req.user?.role === 'admin' && String(req.user?.identifier || '').toLowerCase() === ADMIN_EMAIL;
     const filterTo = isAdmin ? null : req.user.identifier;
     const emails = await db.getEmailLogs(filterTo);
+    const { items, pagination } = paginateArray(emails, req.query);
     const smtp = getSmtpConfig();
     res.json({
       success: true,
       smtpConfigured: smtp.configured,
       smtpHost: smtp.host || null,
-      emails
+      emails: items,
+      pagination
     });
   });
 
@@ -1298,6 +1413,11 @@ async function createApp({ dbFile } = {}) {
       adminEmail: ADMIN_EMAIL,
       smtpConfigured: smtp.configured,
       smtpUser: smtp.user || null,
+      telemetry: getTelemetrySummary(),
+      cache: sharedCache.getStats(),
+      circuits: getAllBreakerStatuses(),
+      jobQueue: jobQueue.getStats(),
+      backups: listBackups(db),
       stats: {
         totalUsers: users.length,
         totalPatients: patients.length,
@@ -1315,6 +1435,20 @@ async function createApp({ dbFile } = {}) {
       emailLogs,
       auditLogs
     });
+  });
+
+  app.post('/api/admin/backup', requireAdmin, async (req, res) => {
+    const result = runAutomatedBackup(db);
+    await db.logAudit({
+      actor: req.user.identifier,
+      role: 'admin',
+      action: 'DATABASE_BACKUP',
+      detail: result.ok ? `Created ${result.fileName} (${result.sizeBytes} bytes)` : `Failed: ${result.error}`
+    });
+    if (!result.ok) {
+      return res.status(500).json({ success: false, error: result.error });
+    }
+    return res.json({ success: true, backup: result, backups: listBackups(db) });
   });
 
   app.post('/api/admin/doctors/verify', requireAdmin, async (req, res) => {
@@ -1643,15 +1777,17 @@ async function createApp({ dbFile } = {}) {
         { role: 'user', content: `${message.trim()}${vitalsContext}` }
       ];
 
-      const completion = await groq.chat.completions.create({
-        model: 'openai/gpt-oss-20b',
-        temperature: 0.4,
-        messages,
-        response_format: {
-          type: 'json_schema',
-          json_schema: RESPONSE_SCHEMA
-        }
-      });
+      const completion = await breakers.groqAI.exec(() =>
+        groq.chat.completions.create({
+          model: 'openai/gpt-oss-20b',
+          temperature: 0.4,
+          messages,
+          response_format: {
+            type: 'json_schema',
+            json_schema: RESPONSE_SCHEMA
+          }
+        })
+      );
 
       const parsed = JSON.parse(completion.choices[0].message.content);
 
@@ -1706,18 +1842,20 @@ async function createApp({ dbFile } = {}) {
 
     if (groq) {
       try {
-        const completion = await groq.chat.completions.create({
-          model: 'openai/gpt-oss-20b',
-          temperature: 0.1,
-          messages: [
-            {
-              role: 'system',
-              content: `Translate each UI string from English into language code "${language}". Return a JSON object {"translations": [...] } with the exact same number of strings in the exact same order. Keep clinical symbols (BLE, SpO2, BP, HR, Rx, ECG, SOS, MedCo, mmHg, bpm) intact.`
-            },
-            { role: 'user', content: JSON.stringify({ texts: batch }) }
-          ],
-          response_format: { type: 'json_object' }
-        });
+        const completion = await breakers.groqAI.exec(() =>
+          groq.chat.completions.create({
+            model: 'openai/gpt-oss-20b',
+            temperature: 0.1,
+            messages: [
+              {
+                role: 'system',
+                content: `Translate each UI string from English into language code "${language}". Return a JSON object {"translations": [...] } with the exact same number of strings in the exact same order. Keep clinical symbols (BLE, SpO2, BP, HR, Rx, ECG, SOS, MedCo, mmHg, bpm) intact.`
+              },
+              { role: 'user', content: JSON.stringify({ texts: batch }) }
+            ],
+            response_format: { type: 'json_object' }
+          })
+        );
         const parsed = JSON.parse(completion.choices[0].message.content || '{}');
         if (Array.isArray(parsed.translations) && parsed.translations.length === batch.length) {
           return res.json({ success: true, translations: parsed.translations });
@@ -1810,10 +1948,12 @@ if (require.main === module) {
       });
 
       const keepAlive = setInterval(() => {}, 1 << 30);
-      process.on('SIGINT', () => {
+      const shutdown = () => {
         clearInterval(keepAlive);
         server.close(() => process.exit(0));
-      });
+      };
+      process.on('SIGINT', shutdown);
+      process.on('SIGTERM', shutdown);
     })
     .catch((err) => {
       console.error('❌ Failed to initialize MedCo server:', err);

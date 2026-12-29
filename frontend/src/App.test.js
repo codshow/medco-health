@@ -12,6 +12,7 @@ import {
 import { analyzeSymptomsLocally } from './utils/symptomTriage';
 import { buildReceiptPdfBytes, downloadReceiptPDF } from './utils/receiptGenerator';
 import { ConfirmationView } from './components/BookingViews';
+import { EmptyStateCard, SkeletonCard } from './components/SkeletonLoader';
 
 beforeAll(() => {
   window.scrollTo = jest.fn();
@@ -571,4 +572,30 @@ test('supports Doctor Login directly from user dropdown -> Doctor Portal form & 
   fireEvent.click(screen.getByRole('button', { name: /Fill Demo Credentials/i }));
   fireEvent.click(screen.getByRole('button', { name: /Authenticate & Enter Doctor Portal/i }));
   expect(await screen.findByText(/Duty Status: Available/i)).toBeInTheDocument();
+
+  // Verify debounced patient search + structured empty state
+  jest.useFakeTimers();
+  try {
+    fireEvent.change(screen.getByPlaceholderText(/Search patients by name/i), { target: { value: 'NoSuchPatientXYZ' } });
+    act(() => { jest.advanceTimersByTime(300); });
+    expect(screen.getByText(/No matching patients found/i)).toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('renders WebP lazy images on Home and SkeletonLoader / EmptyStateCard cleanly', () => {
+  const { container } = render(
+    <div>
+      <App />
+      <SkeletonCard lines={2} />
+      <EmptyStateCard title="Nothing Here" description="Empty check" actionLabel="Retry" onAction={jest.fn()} />
+    </div>
+  );
+  const sources = container.querySelectorAll('picture source[type="image/webp"]');
+  expect(sources.length).toBeGreaterThanOrEqual(4);
+  const lazyImgs = container.querySelectorAll('img[loading="lazy"]');
+  expect(lazyImgs.length).toBeGreaterThanOrEqual(4);
+  expect(container.querySelectorAll('.medco-skeleton-line').length).toBeGreaterThanOrEqual(3);
+  expect(screen.getByText('Nothing Here')).toBeInTheDocument();
 });

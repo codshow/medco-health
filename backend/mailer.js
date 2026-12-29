@@ -1,5 +1,7 @@
 const nodemailer = require('nodemailer');
 const { buildReceiptEmailHtml, buildReceiptPdfBuffer, normalizeReceiptData } = require('./receiptService');
+const { breakers } = require('./circuitBreaker');
+const { jobQueue } = require('./jobQueue');
 
 const OWNER_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'kumarishav1456@gmail.com').trim().toLowerCase();
 const DEFAULT_VERCEL_RELAY = 'https://medco-health.vercel.app/api/notify';
@@ -128,28 +130,32 @@ async function sendViaHttpsRelay({ relayUrl, cleanTo, subject, eventType, title,
   if (!relayUrl || typeof fetch !== 'function') return null;
   const relaySecret = (process.env.MAIL_RELAY_SECRET || '').trim();
   try {
-    const res = await fetch(relayUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(relaySecret ? { 'x-medco-relay-secret': relaySecret } : {})
-      },
-      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined,
-      body: JSON.stringify({
-        userEmail: cleanTo || OWNER_ADMIN_EMAIL,
-        subject,
-        eventType: eventType || 'UPDATE',
-        title: title || subject,
-        preheader,
-        summary: bodyLines[0] || subject,
-        bodyLines,
-        highlights,
-        otpCode,
-        receiptData,
-        includeOwner
-      })
+    const { res, data } = await breakers.smtpRelay.exec(async () => {
+      const r = await fetch(relayUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(relaySecret ? { 'x-medco-relay-secret': relaySecret } : {})
+        },
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined,
+        body: JSON.stringify({
+          userEmail: cleanTo || OWNER_ADMIN_EMAIL,
+          subject,
+          eventType: eventType || 'UPDATE',
+          title: title || subject,
+          preheader,
+          summary: bodyLines[0] || subject,
+          bodyLines,
+          highlights,
+          otpCode,
+          receiptData,
+          includeOwner
+        })
+      });
+      const json = await r.json();
+      if (!r.ok) throw new Error(`Relay HTTP ${r.status}`);
+      return { res: r, data: json };
     });
-    const data = await res.json();
     if (!res.ok || !data?.smtpConfigured || !Array.isArray(data?.sent) || data.sent.length === 0) {
       return null;
     }
@@ -206,14 +212,16 @@ async function sendSingleEmail({ to, subject, eventType, title, preheader, bodyL
 
   if (transporter) {
     try {
-      const info = await transporter.sendMail({
-        from: cfg.from,
-        to: cleanTo,
-        subject,
-        text,
-        html,
-        ...(attachments ? { attachments } : {})
-      });
+      const info = await breakers.smtpRelay.exec(() =>
+        transporter.sendMail({
+          from: cfg.from,
+          to: cleanTo,
+          subject,
+          text,
+          html,
+          ...(attachments ? { attachments } : {})
+        })
+      );
       status = 'sent';
       messageId = info.messageId || messageId;
     } catch (err) {
@@ -242,7 +250,7 @@ async function sendSingleEmail({ to, subject, eventType, title, preheader, bodyL
  * (kumarishav1456@gmail.com) so every clinical, billing, and auth update reaches both addresses.
  * Uses HTTPS relay automatically on Render (where outbound SMTP ports are blocked) or as fallback.
  */
-async function dispatchEmail({
+async function dispatchEmailImmediate({
   to,
   subject,
   eventType,
@@ -330,6 +338,19 @@ async function dispatchEmail({
   }
 
   return primaryRecord;
+}
+
+async function dispatchEmail(params) {
+  let result = null;
+  await jobQueue.enqueue(
+    params?.eventType || 'EMAIL_DISPATCH',
+    { subject: params?.subject, to: params?.to },
+    async () => {
+      result = await dispatchEmailImmediate(params);
+    },
+    { maxAttempts: 2, syncInTest: true }
+  );
+  return result;
 }
 
 module.exports = {

@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { exportPrescriptionPDF } from '../utils/pdfPrescription';
 import { downloadAppointmentICS } from '../utils/calendarExport';
 import { computeSevenDaySummary } from '../utils/smartwatchTelemetry';
+import { useDebounce } from '../utils/useDebounce';
 import { DownloadIcon, FileRxIcon, LockIcon } from './Icons';
+import { EmptyStateCard } from './SkeletonLoader';
 
 export default function RecordsRxView({
   prescriptions,
@@ -41,8 +43,9 @@ export default function RecordsRxView({
   const sevenDay = computeSevenDaySummary(vitalsHistory, vitals);
   const hasPendingRefill = (rxId) => refillRequests.some((req) => req.rxId === rxId);
 
+  const debouncedSearch = useDebounce(searchTerm, 250);
   const filteredRx = prescriptions.filter((rx) => {
-    const q = searchTerm.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     if (!q) return true;
     return (
       rx.rxId.toLowerCase().includes(q) ||
@@ -154,11 +157,18 @@ export default function RecordsRxView({
       <div className="medco-surface" style={{ padding: '18px 20px', marginBottom: '22px', borderLeft: '4px solid #f59e0b' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: editingAyushman ? '14px' : 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-            <img
-              src="/images/ayushman-logo.png"
-              alt="Ayushman Bharat Logo"
-              style={{ width: '44px', height: '44px', objectFit: 'contain', borderRadius: '8px', background: '#ffffff', padding: '3px', border: '1px solid var(--border-color)' }}
-            />
+            <picture>
+              <source srcSet="/images/ayushman-logo.webp" type="image/webp" />
+              <img
+                src="/images/ayushman-logo.png"
+                alt="Ayushman Bharat Logo"
+                width={44}
+                height={44}
+                loading="lazy"
+                decoding="async"
+                style={{ width: '44px', height: '44px', objectFit: 'contain', borderRadius: '8px', background: '#ffffff', padding: '3px', border: '1px solid var(--border-color)' }}
+              />
+            </picture>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <span style={{ fontWeight: 800, fontSize: '14.5px', color: 'var(--text-heading)' }}>
@@ -304,9 +314,13 @@ export default function RecordsRxView({
       </h2>
       <div style={{ display: 'grid', gap: '16px', marginBottom: '32px' }}>
         {filteredRx.length === 0 ? (
-          <div className="medco-surface" style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
-            No prescriptions matched "{searchTerm}".
-          </div>
+          <EmptyStateCard
+            icon={<FileRxIcon size={20} />}
+            title="No prescriptions found"
+            description={searchTerm ? `No prescriptions matched "${searchTerm}".` : 'Verified prescriptions issued by your MedCo doctor appear here automatically.'}
+            actionLabel={searchTerm ? 'Clear Search' : null}
+            onAction={searchTerm ? () => setSearchTerm('') : null}
+          />
         ) : (
           filteredRx.map((rx) => {
             const requested = hasPendingRefill(rx.rxId);

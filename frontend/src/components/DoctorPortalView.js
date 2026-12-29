@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { evaluateVitalsAlert } from '../utils/smartwatchTelemetry';
+import { useDebounce } from '../utils/useDebounce';
 import AccessibleModal from './AccessibleModal';
 import { BellIcon, PlusIcon, ShieldIcon, SlidersIcon, VideoIcon } from './Icons';
+import { EmptyStateCard } from './SkeletonLoader';
 
 const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:5001';
 
@@ -34,6 +36,7 @@ export default function DoctorPortalView({
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [patientQuery, setPatientQuery] = useState('');
+  const debouncedPatientQuery = useDebounce(patientQuery, 250);
   const [hoveredPatientId, setHoveredPatientId] = useState(null);
   const [rxModalPatient, setRxModalPatient] = useState(null);
   const [rxDiagnosis, setRxDiagnosis] = useState('');
@@ -206,7 +209,7 @@ export default function DoctorPortalView({
   }
 
   const filteredPatients = patients.filter((p) => {
-    const q = patientQuery.trim().toLowerCase();
+    const q = debouncedPatientQuery.trim().toLowerCase();
     if (!q) return true;
     return p.name.toLowerCase().includes(q) || p.issue.toLowerCase().includes(q);
   });
@@ -458,9 +461,13 @@ export default function DoctorPortalView({
           Visited Patients &amp; Live Watch Telemetry ({filteredPatients.length})
         </div>
         {filteredPatients.length === 0 ? (
-          <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
-            No matching patients found.
-          </div>
+          <EmptyStateCard
+            icon={<BellIcon size={20} />}
+            title="No matching patients found"
+            description={patientQuery ? `No patient records matched "${patientQuery}".` : 'Add a patient record to monitor live wearable vitals and issue Rx.'}
+            actionLabel={patientQuery ? 'Clear Search' : null}
+            onAction={patientQuery ? () => setPatientQuery('') : null}
+          />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             {filteredPatients.map((pat, idx) => {

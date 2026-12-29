@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const mongoose = require('mongoose');
-const bcrypt = require('bcryptjs');
+const { hashPassword } = require('./passwordHasher');
 
 let DatabaseSync = null;
 try {
@@ -185,10 +185,10 @@ function safeJsonParse(raw, fallback) {
 }
 
 function createDefaultSeed() {
-  const doctorHash = bcrypt.hashSync('MedCo@2026', 10);
-  const demoPatientHash = bcrypt.hashSync('Patient@2026', 10);
+  const doctorHash = hashPassword(process.env.DOCTOR_PASSWORD || 'MedCo@2026');
+  const demoPatientHash = hashPassword('Patient@2026');
   const adminEmail = (process.env.ADMIN_EMAIL || 'kumarishav1456@gmail.com').trim().toLowerCase();
-  const adminHash = bcrypt.hashSync(process.env.ADMIN_PASSWORD || 'MedCoAdmin@2026', 10);
+  const adminHash = hashPassword(process.env.ADMIN_PASSWORD || 'MedCoAdmin@2026');
   return {
     doctorAvailable: true,
     users: [
@@ -513,6 +513,11 @@ class DatabaseStore {
         key TEXT PRIMARY KEY,
         value TEXT
       );
+
+      CREATE INDEX IF NOT EXISTS idx_appointments_owner_email ON appointments(owner_email);
+      CREATE INDEX IF NOT EXISTS idx_payments_email ON payments(email);
+      CREATE INDEX IF NOT EXISTS idx_email_logs_to ON email_logs(to_email);
+      CREATE INDEX IF NOT EXISTS idx_vitals_ts ON vitals(timestamp);
     `);
   }
 
@@ -690,7 +695,7 @@ class DatabaseStore {
         'admin-owner',
         'Rishav Kumar (Owner Admin)',
         adminEmail,
-        bcrypt.hashSync(process.env.ADMIN_PASSWORD || 'MedCoAdmin@2026', 10),
+        hashPassword(process.env.ADMIN_PASSWORD || 'MedCoAdmin@2026'),
         'admin',
         null,
         new Date().toISOString()
@@ -708,7 +713,7 @@ class DatabaseStore {
         'doc-sharma',
         'Dr. Sharma',
         docEmail,
-        bcrypt.hashSync(process.env.DOCTOR_PASSWORD || 'MedCo@2026', 10),
+        hashPassword(process.env.DOCTOR_PASSWORD || 'MedCo@2026'),
         'doctor',
         'NMC-IND-48291',
         new Date().toISOString()
@@ -720,32 +725,39 @@ class DatabaseStore {
 
   async seedMongoIfEmpty() {
     const seed = createDefaultSeed();
-    for (const u of seed.users || []) {
-      await Models.User.updateOne(
-        { identifier: String(u.identifier).toLowerCase() },
-        { $setOnInsert: u },
-        { upsert: true }
-      );
-    }
+    const userOps = (seed.users || []).map((u) => ({
+      updateOne: {
+        filter: { identifier: String(u.identifier).toLowerCase() },
+        update: { $setOnInsert: u },
+        upsert: true
+      }
+    }));
     const adminEmail = (process.env.ADMIN_EMAIL || 'kumarishav1456@gmail.com').trim().toLowerCase();
-    await Models.User.updateOne({ identifier: adminEmail }, { $set: { role: 'admin' } });
-    await Models.User.updateOne(
-      { identifier: 'doctor@medco.in' },
-      { $set: { role: 'doctor', regId: 'NMC-IND-48291' } }
+    userOps.push(
+      { updateOne: { filter: { identifier: adminEmail }, update: { $set: { role: 'admin' } } } },
+      { updateOne: { filter: { identifier: 'doctor@medco.in' }, update: { $set: { role: 'doctor', regId: 'NMC-IND-48291' } } } }
     );
 
-    const patCount = await Models.Patient.countDocuments();
-    if (patCount === 0) {
-      await Models.Patient.insertMany(seed.patients);
-    }
-    const rxCount = await Models.Prescription.countDocuments();
-    if (rxCount === 0) {
-      await Models.Prescription.insertMany(seed.prescriptions);
-    }
-    for (const prof of Object.values(seed.profiles)) {
-      await Models.Profile.updateOne({ ownerId: prof.ownerId }, { $setOnInsert: prof }, { upsert: true });
-    }
-    await Models.Setting.updateOne({ key: 'doctor_available' }, { $setOnInsert: { key: 'doctor_available', value: true } }, { upsert: true });
+    const profileOps = Object.values(seed.profiles).map((prof) => ({
+      updateOne: {
+        filter: { ownerId: prof.ownerId },
+        update: { $setOnInsert: prof },
+        upsert: true
+      }
+    }));
+
+    const [patCount, rxCount] = await Promise.all([
+      Models.Patient.countDocuments(),
+      Models.Prescription.countDocuments(),
+      userOps.length ? Models.User.bulkWrite(userOps) : Promise.resolve(),
+      profileOps.length ? Models.Profile.bulkWrite(profileOps) : Promise.resolve(),
+      Models.Setting.updateOne({ key: 'doctor_available' }, { $setOnInsert: { key: 'doctor_available', value: true } }, { upsert: true })
+    ]);
+
+    await Promise.all([
+      patCount === 0 ? Models.Patient.insertMany(seed.patients) : Promise.resolve(),
+      rxCount === 0 ? Models.Prescription.insertMany(seed.prescriptions) : Promise.resolve()
+    ]);
   }
 
   persistJson() {
@@ -822,6 +834,24 @@ class DatabaseStore {
       this.persistJson();
     }
     return target || null;
+  }
+
+  async updateUserPasswordHash(identifier, passwordHash) {
+    const normalized = String(identifier || '').trim().toLowerCase();
+    if (!normalized || !passwordHash) return;
+    if (this.mode === 'mongodb') {
+      await Models.User.updateOne({ identifier: normalized }, { $set: { passwordHash } });
+      return;
+    }
+    if (this.mode === 'sqlite') {
+      this.sqlite.prepare('UPDATE users SET password_hash = ? WHERE identifier = ?').run(passwordHash, normalized);
+      return;
+    }
+    const target = this.data.users.find((u) => u.identifier.toLowerCase() === normalized);
+    if (target) {
+      target.passwordHash = passwordHash;
+      this.persistJson();
+    }
   }
 
   async getPatients() {

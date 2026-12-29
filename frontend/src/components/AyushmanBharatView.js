@@ -85,19 +85,33 @@ export default function AyushmanBharatView({
     <div className="medco-section-wrap">
       {/* Official Ayushman Bharat Full-Bleed Banner */}
       <div className="medco-surface" style={{ padding: 0, overflow: 'hidden', marginBottom: '22px' }}>
-        <img
-          src="/images/ayushman-banner.jpg"
-          alt="Ayushman Bharat Pradhan Mantri Jan Arogya Yojana Banner"
-          style={{ width: '100%', height: 'auto', display: 'block' }}
-        />
+        <picture>
+          <source srcSet="/images/ayushman-banner.webp" type="image/webp" />
+          <img
+            src="/images/ayushman-banner.jpg"
+            alt="Ayushman Bharat Pradhan Mantri Jan Arogya Yojana Banner"
+            width={1200}
+            height={360}
+            loading="lazy"
+            decoding="async"
+            style={{ width: '100%', height: 'auto', display: 'block', aspectRatio: '16 / 5', objectFit: 'cover' }}
+          />
+        </picture>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px', padding: '16px 20px', borderTop: '1px solid var(--border-color)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
-            <img
-              src="/images/ayushman-logo.png"
-              alt="Ayushman Bharat Official Logo"
-              style={{ width: '54px', height: '54px', objectFit: 'contain', borderRadius: '10px', background: '#ffffff', padding: '4px', border: '1px solid var(--border-color)' }}
-            />
+            <picture>
+              <source srcSet="/images/ayushman-logo.webp" type="image/webp" />
+              <img
+                src="/images/ayushman-logo.png"
+                alt="Ayushman Bharat Official Logo"
+                width={54}
+                height={54}
+                loading="lazy"
+                decoding="async"
+                style={{ width: '54px', height: '54px', objectFit: 'contain', borderRadius: '10px', background: '#ffffff', padding: '4px', border: '1px solid var(--border-color)' }}
+              />
+            </picture>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <h1 style={{ fontSize: '24px', fontWeight: 800, color: 'var(--text-heading)', margin: 0 }}>
@@ -180,11 +194,18 @@ export default function AyushmanBharatView({
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <img
-                  src="/images/ayushman-logo.png"
-                  alt="Ayushman Bharat"
-                  style={{ width: '38px', height: '38px', objectFit: 'contain', background: '#fff', borderRadius: '8px', padding: '3px' }}
-                />
+                <picture>
+                  <source srcSet="/images/ayushman-logo.webp" type="image/webp" />
+                  <img
+                    src="/images/ayushman-logo.png"
+                    alt="Ayushman Bharat"
+                    width={38}
+                    height={38}
+                    loading="lazy"
+                    decoding="async"
+                    style={{ width: '38px', height: '38px', objectFit: 'contain', background: '#fff', borderRadius: '8px', padding: '3px' }}
+                  />
+                </picture>
                 <div>
                   <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: '#99f6e4' }}>
                     Digital Ayushman Health Card

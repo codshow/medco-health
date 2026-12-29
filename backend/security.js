@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
+const { sharedCache } = require('./redisCache');
 
 const isProdEnv = process.env.NODE_ENV === 'production';
 const rawJwtSecret = String(process.env.JWT_SECRET || '').trim();
@@ -117,26 +118,26 @@ function securityHeadersMiddleware(req, res, next) {
   next();
 }
 
-function createRateLimiter({ windowMs = 60000, max = 120 } = {}) {
-  const hits = new Map();
-  return (req, res, next) => {
+function createRateLimiter({ windowMs = 60000, max = 120, prefix = 'rl' } = {}) {
+  const windowSecs = Math.max(1, Math.ceil(windowMs / 1000));
+  return async (req, res, next) => {
     const ip = req.ip || req.connection?.remoteAddress || 'local';
-    const now = Date.now();
-    const record = hits.get(ip);
-
-    if (!record || now > record.resetAt) {
-      hits.set(ip, { count: 1, resetAt: now + windowMs });
+    const key = `${prefix}:${ip}`;
+    try {
+      const count = await sharedCache.incrWithWindow(key, windowSecs);
+      res.setHeader('RateLimit-Limit', String(max));
+      res.setHeader('RateLimit-Remaining', String(Math.max(0, max - count)));
+      if (count > max) {
+        res.setHeader('Retry-After', String(windowSecs));
+        return res.status(429).json({
+          success: false,
+          error: 'Too many requests. Please slow down and try again shortly.'
+        });
+      }
+      return next();
+    } catch (err) {
       return next();
     }
-
-    record.count += 1;
-    if (record.count > max) {
-      return res.status(429).json({
-        success: false,
-        error: 'Too many requests. Please slow down and try again shortly.'
-      });
-    }
-    return next();
   };
 }
 

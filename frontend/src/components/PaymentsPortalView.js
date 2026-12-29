@@ -416,7 +416,10 @@ export default function PaymentsPortalView({
                 setGatewayModalOpen(true);
               }}
             >
-              <img src="/images/ayushman-logo.png" alt="Ayushman Bharat PM-JAY" style={{ width: '20px', height: '20px', objectFit: 'contain' }} />
+              <picture>
+                <source srcSet="/images/ayushman-logo.webp" type="image/webp" />
+                <img src="/images/ayushman-logo.png" alt="Ayushman Bharat PM-JAY" width={20} height={20} loading="lazy" decoding="async" style={{ width: '20px', height: '20px', objectFit: 'contain' }} />
+              </picture>
               <span>Pay ₹0 with Ayushman Bharat (PM-JAY Cashless)</span>
             </button>
           </form>
@@ -672,7 +675,10 @@ export default function PaymentsPortalView({
                   <div style={{ background: 'var(--bg-emerald-soft)', padding: '14px', borderRadius: '12px', border: '1px solid var(--bg-accent)', display: 'grid', gap: '10px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <img src="/images/ayushman-logo.png" alt="Ayushman Bharat" style={{ width: '26px', height: '26px', objectFit: 'contain', background: '#fff', borderRadius: '6px', padding: '2px' }} />
+                        <picture>
+                          <source srcSet="/images/ayushman-logo.webp" type="image/webp" />
+                          <img src="/images/ayushman-logo.png" alt="Ayushman Bharat" width={26} height={26} loading="lazy" decoding="async" style={{ width: '26px', height: '26px', objectFit: 'contain', background: '#fff', borderRadius: '6px', padding: '2px' }} />
+                        </picture>
                         <strong style={{ fontSize: '13px', color: 'var(--text-heading)' }}>Ayushman Bharat PM-JAY Cashless</strong>
                       </div>
                       <span className="medco-status-chip online">₹5,00,000 Family Cover</span>

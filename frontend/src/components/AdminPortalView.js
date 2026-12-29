@@ -8,6 +8,7 @@ import {
   ShieldIcon,
   UserIcon
 } from './Icons';
+import { SkeletonCard } from './SkeletonLoader';
 
 export const OWNER_ADMIN_EMAIL = 'kumarishav1456@gmail.com';
 
@@ -21,7 +22,8 @@ export default function AdminPortalView({
   onLogoutAdmin,
   overview,
   loadingOverview,
-  onToggleDoctorRole
+  onToggleDoctorRole,
+  onTriggerBackup
 }) {
   const [password, setPassword] = useState('');
   const [authErr, setAuthErr] = useState('');
@@ -170,6 +172,11 @@ export default function AdminPortalView({
         </div>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {onTriggerBackup && (
+            <button type="button" className="medco-btn-primary" onClick={onTriggerBackup}>
+              Run DB Backup
+            </button>
+          )}
           <button type="button" className="medco-btn-secondary" onClick={onRefreshOverview} disabled={loadingOverview}>
             {loadingOverview ? 'Refreshing...' : 'Refresh Telemetry'}
           </button>
@@ -178,6 +185,14 @@ export default function AdminPortalView({
           </button>
         </div>
       </div>
+
+      {loadingOverview && !overview && (
+        <div className="medco-features-grid" style={{ marginTop: 0, marginBottom: '22px' }}>
+          <SkeletonCard lines={2} />
+          <SkeletonCard lines={2} />
+          <SkeletonCard lines={2} />
+        </div>
+      )}
 
       {/* Admin KPI Strip */}
       <div className="medco-features-grid tabular-nums" style={{ marginTop: 0, marginBottom: '22px' }}>
@@ -190,8 +205,16 @@ export default function AdminPortalView({
           <div style={{ fontSize: '28px', fontWeight: 800, color: 'var(--bg-accent)', marginTop: '4px' }}>₹{(stats.totalRevenueInr || 0).toLocaleString()}</div>
         </div>
         <div className="medco-surface" style={{ padding: '18px' }}>
-          <div style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)' }}>Emails Dispatched</div>
-          <div style={{ fontSize: '28px', fontWeight: 800, color: 'var(--text-heading)', marginTop: '4px' }}>{stats.totalEmails ?? emails.length}</div>
+          <div style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)' }}>p95 API Latency &amp; Cache</div>
+          <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--text-heading)', marginTop: '4px' }}>
+            {overview?.telemetry?.p95Ms ?? 0}ms{' '}
+            <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--bg-accent)' }}>
+              ({overview?.cache?.hitRatePercent ?? 0}% cache hit)
+            </span>
+          </div>
+          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' }}>
+            Cache: {overview?.cache?.mode || 'memory-lru'} • Backups: {Array.isArray(overview?.backups) ? overview.backups.length : 0} • Jobs done: {overview?.jobQueue?.completed ?? 0}
+          </div>
         </div>
       </div>
 

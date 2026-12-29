@@ -5,10 +5,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
+const zlib = require('zlib');
 const { PassThrough } = require('node:stream');
 const { createApp } = require('../server');
 const { generatePaymentSignature } = require('../security');
 const { buildReceiptPdfBuffer, buildReceiptEmailHtml } = require('../receiptService');
+const { hashPassword, verifyPassword, hasNativeArgon2 } = require('../passwordHasher');
+const { CircuitBreaker } = require('../circuitBreaker');
 
 function requestApp(app, method, urlPath, { headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
@@ -46,6 +49,7 @@ function requestApp(app, method, urlPath, { headers = {}, body } = {}) {
       resolve({
         status: res.statusCode,
         headers: res.getHeaders(),
+        buffer: Buffer.concat(chunks),
         text: raw,
         json
       });
@@ -442,6 +446,58 @@ test('MedCo Backend API integration suite (auth, RBAC, DB persistence, HMAC paym
     const receiptHtml = buildReceiptEmailHtml(verifyWithReceipt.json.payment);
     assert.ok(receiptHtml.includes('Official Payment Receipt'));
     assert.ok(receiptHtml.includes('MedCo-Receipt-'));
+
+    // 14. Verify Production Hardening Suite (Argon2id, Brotli, Pagination, Idempotency, OTel/p95, Circuit Breaker, Backup)
+    if (hasNativeArgon2()) {
+      const aHash = hashPassword('SuperSecure#2026');
+      assert.ok(aHash.startsWith('$argon2id$'));
+      assert.equal(verifyPassword('SuperSecure#2026', aHash), true);
+      assert.equal(verifyPassword('WrongPass', aHash), false);
+    }
+
+    const brHealth = await requestApp(app, 'GET', '/api/health', {
+      headers: { 'accept-encoding': 'br' }
+    });
+    assert.equal(brHealth.status, 200);
+    assert.equal(brHealth.headers['content-encoding'], 'br');
+    assert.ok(brHealth.headers['x-trace-id']);
+    assert.ok(brHealth.headers.traceparent);
+    const decompressedHealth = JSON.parse(zlib.brotliDecompressSync(brHealth.buffer).toString('utf8'));
+    assert.equal(decompressedHealth.status, 'healthy');
+    assert.ok(typeof decompressedHealth.telemetry.p95Ms === 'number');
+    assert.ok(decompressedHealth.circuits.groqAI);
+    assert.ok(decompressedHealth.cache);
+
+    const idemKey = `test-idem-${Date.now()}`;
+    const idem1 = await requestApp(app, 'POST', '/api/payments/create-order', {
+      headers: { Authorization: `Bearer ${patientToken}`, 'idempotency-key': idemKey },
+      body: { amount: 499 }
+    });
+    const idem2 = await requestApp(app, 'POST', '/api/payments/create-order', {
+      headers: { Authorization: `Bearer ${patientToken}`, 'idempotency-key': idemKey },
+      body: { amount: 499 }
+    });
+    assert.equal(idem1.json.order.orderId, idem2.json.order.orderId);
+    assert.equal(idem2.headers['x-idempotency-replayed'], 'true');
+
+    const pagedPay = await requestApp(app, 'GET', '/api/payments?page=1&limit=1', {
+      headers: { Authorization: `Bearer ${patientToken}` }
+    });
+    assert.equal(pagedPay.json.payments.length, 1);
+    assert.equal(pagedPay.json.pagination.limit, 1);
+    assert.ok(pagedPay.json.pagination.total >= 2);
+
+    const breaker = new CircuitBreaker('test-ext', { failureThreshold: 2, resetTimeoutMs: 5000 });
+    await breaker.exec(async () => { throw new Error('fail 1'); }, () => 'fallback');
+    await breaker.exec(async () => { throw new Error('fail 2'); }, () => 'fallback');
+    assert.equal(breaker.getStatus().state, 'OPEN');
+
+    const backupRes = await requestApp(app, 'POST', '/api/admin/backup', {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(backupRes.status, 200);
+    assert.equal(backupRes.json.backup.ok, true);
+    assert.ok(backupRes.json.backups.length >= 1);
 
     // 13. Verify persistence across fresh server boot
     const { app: appReloaded } = await createApp({ dbFile });

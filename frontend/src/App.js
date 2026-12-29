@@ -65,6 +65,7 @@ import {
   verifyOtpStandalone
 } from './utils/authFallback';
 import { MEDCO_LANGUAGES, useDomAutoTranslate } from './utils/autoTranslate';
+import { createIdempotencyKey } from './utils/useDebounce';
 
 const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:5001';
 const GOOGLE_CLIENT_ID = process.env.REACT_APP_GOOGLE_CLIENT_ID || '1002923845129-o38ndtr4ftabi2m5j1s6tajubho2vh3b.apps.googleusercontent.com';
@@ -1418,7 +1419,11 @@ function App() {
     try {
       const orderRes = await fetch(`${API_BASE}/api/payments/create-order`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          ...patientHeaders(),
+          'Idempotency-Key': createIdempotencyKey('ord')
+        },
+        credentials: 'include',
         body: JSON.stringify({ amount: fee, bookingMeta: { doctor: appointmentForm.selectedDoctor, date: appointmentForm.date } })
       });
       const orderData = await orderRes.json();
@@ -1484,7 +1489,10 @@ function App() {
     try {
       const verifyRes = await fetch(`${API_BASE}/api/payments/verify`, {
         method: 'POST',
-        headers: patientHeaders(),
+        headers: {
+          ...patientHeaders(),
+          'Idempotency-Key': createIdempotencyKey(`ver-${currentBooking.orderId}`)
+        },
         credentials: 'include',
         body: JSON.stringify({
           orderId: currentBooking.orderId,
@@ -1604,7 +1612,10 @@ function App() {
     try {
       const apptRes = await fetch(`${API_BASE}/api/appointments`, {
         method: 'POST',
-        headers: patientHeaders(),
+        headers: {
+          ...patientHeaders(),
+          'Idempotency-Key': createIdempotencyKey(`appt-${currentBooking.orderId}`)
+        },
         credentials: 'include',
         body: JSON.stringify({ ...currentBooking, ownerEmail: payerEmail })
       });
@@ -1632,7 +1643,10 @@ function App() {
     try {
       const orderRes = await fetch(`${API_BASE}/api/payments/create-order`, {
         method: 'POST',
-        headers: patientHeaders(),
+        headers: {
+          ...patientHeaders(),
+          'Idempotency-Key': createIdempotencyKey(`pkgord-${pkg.id}`)
+        },
         credentials: 'include',
         body: JSON.stringify({ amount: pkg.price, bookingMeta: { packageId: pkg.id, title: pkg.title, promoCode, pmjayClaim: isPmjay } })
       });
@@ -1641,7 +1655,10 @@ function App() {
 
       const verifyRes = await fetch(`${API_BASE}/api/payments/verify`, {
         method: 'POST',
-        headers: patientHeaders(),
+        headers: {
+          ...patientHeaders(),
+          'Idempotency-Key': createIdempotencyKey(`pkgver-${orderId}`)
+        },
         credentials: 'include',
         body: JSON.stringify({
           orderId,
@@ -1730,6 +1747,7 @@ function App() {
   };
 
   const handleCancelAppointment = async (id) => {
+    const previousSnapshot = appointments;
     const targetAppt = appointments.find((a) => String(a.id) === String(id));
     setAppointments((prev) => prev.map((a) => (String(a.id) === String(id) ? { ...a, status: 'Cancelled' } : a)));
     try {
@@ -1739,7 +1757,15 @@ function App() {
         credentials: 'include',
         body: JSON.stringify({ status: 'Cancelled' })
       });
-      if (!res.ok) throw new Error('Backend offline');
+      if (!res.ok) {
+        if (res.status >= 400 && res.status < 500) {
+          setAppointments(previousSnapshot);
+          const errData = await res.json().catch(() => ({}));
+          addToast(errData.error || 'Unable to cancel appointment — reverted.', 'error');
+          return;
+        }
+        throw new Error('Backend offline');
+      }
     } catch (err) {
       sendDualUpdateEmail({
         userEmail: targetAppt?.ownerEmail || sessionIdentifier,
@@ -1753,6 +1779,7 @@ function App() {
   };
 
   const handleRescheduleAppointment = async (id, date, timeSlot) => {
+    const previousSnapshot = appointments;
     const targetAppt = appointments.find((a) => String(a.id) === String(id));
     setAppointments((prev) => prev.map((a) => (String(a.id) === String(id) ? { ...a, date, timeSlot, status: 'Rescheduled' } : a)));
     try {
@@ -1762,7 +1789,15 @@ function App() {
         credentials: 'include',
         body: JSON.stringify({ date, timeSlot, status: 'Rescheduled' })
       });
-      if (!res.ok) throw new Error('Backend offline');
+      if (!res.ok) {
+        if (res.status >= 400 && res.status < 500) {
+          setAppointments(previousSnapshot);
+          const errData = await res.json().catch(() => ({}));
+          addToast(errData.error || 'Slot conflict or unauthorized — schedule reverted.', 'error');
+          return;
+        }
+        throw new Error('Backend offline');
+      }
     } catch (err) {
       sendDualUpdateEmail({
         userEmail: targetAppt?.ownerEmail || sessionIdentifier,
@@ -1844,14 +1879,18 @@ function App() {
   };
 
   const handleToggleDose = async (doseKey, taken) => {
+    const prevSnapshot = adherenceMap;
     setAdherenceMap((prev) => ({ ...prev, [doseKey]: taken }));
     try {
-      await fetch(`${API_BASE}/api/prescriptions/adherence`, {
+      const res = await fetch(`${API_BASE}/api/prescriptions/adherence`, {
         method: 'POST',
         headers: patientHeaders(),
         credentials: 'include',
         body: JSON.stringify({ ownerId: sessionIdentifier || 'patient@medco.in', doseKey, taken })
       });
+      if (!res.ok && res.status >= 400 && res.status < 500) {
+        setAdherenceMap(prevSnapshot);
+      }
     } catch (err) {
       // Local saved
     }
@@ -3127,7 +3166,10 @@ function App() {
               <FileRxIcon size={14} /> My Records &amp; Rx
             </button>
             <button className={`medco-nav-pill ${currentView === 'ayushman' ? 'active' : ''}`} onClick={() => navigateTo('ayushman')}>
-              <img src="/images/ayushman-logo.png" alt="" style={{ width: '14px', height: '14px', objectFit: 'contain', borderRadius: '2px' }} /> Ayushman Bharat
+              <picture>
+                <source srcSet="/images/ayushman-logo.webp" type="image/webp" />
+                <img src="/images/ayushman-logo.png" alt="" width={14} height={14} loading="lazy" decoding="async" style={{ width: '14px', height: '14px', objectFit: 'contain', borderRadius: '2px' }} />
+              </picture>{' '}Ayushman Bharat
             </button>
             {doctorAuth && (
               <button className={`medco-nav-pill ${currentView === 'doctor-portal' ? 'active' : ''}`} onClick={() => navigateTo('doctor-portal')}>
@@ -3382,17 +3424,25 @@ function App() {
         </div>
       </header>
 
+      <main key={currentView} className="medco-view-stage" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
       {(currentView === 'home' || (!isAuthenticated && PROTECTED_FEATURE_LABELS[currentView])) && (
         <>
           {/* Slim Native Ayushman Bharat Top Announcement Ribbon (keeps Hero 100% above fold) */}
           <div className="medco-scheme-ribbon">
             <div className="medco-scheme-ribbon-inner">
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                <img
-                  src="/images/ayushman-logo.png"
-                  alt=""
-                  style={{ width: '20px', height: '20px', objectFit: 'contain', borderRadius: '4px', background: '#fff', padding: '1px' }}
-                />
+                <picture>
+                  <source srcSet="/images/ayushman-logo.webp" type="image/webp" />
+                  <img
+                    src="/images/ayushman-logo.png"
+                    alt=""
+                    width={20}
+                    height={20}
+                    loading="lazy"
+                    decoding="async"
+                    style={{ width: '20px', height: '20px', objectFit: 'contain', borderRadius: '4px', background: '#fff', padding: '1px' }}
+                  />
+                </picture>
                 <span className="medco-scheme-pill">PM-JAY LIVE</span>
                 <span>
                   <strong>Ayushman Bharat Cashless Care</strong> — Link your 14-digit ABHA ID for up to <strong>₹5,00,000</strong> annual family cover
@@ -3534,14 +3584,25 @@ function App() {
                 onClick={() => handleFeatureClick(feature.title)}
               >
                 {feature.image && (
-                  <div
-                    className="medco-card-bg"
-                    style={{
-                      backgroundImage: `url(${feature.image})`,
-                      backgroundPosition: feature.imagePos || 'center center'
-                    }}
-                    aria-hidden="true"
-                  />
+                  <picture>
+                    <source srcSet={feature.image.replace(/\.(jpg|jpeg|png)$/i, '.webp')} type="image/webp" />
+                    <img
+                      src={feature.image}
+                      alt=""
+                      aria-hidden="true"
+                      width={400}
+                      height={220}
+                      loading="lazy"
+                      decoding="async"
+                      className="medco-card-bg"
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'cover',
+                        objectPosition: feature.imagePos || 'center center'
+                      }}
+                    />
+                  </picture>
                 )}
                 <div className="medco-card-overlay" aria-hidden="true" />
                 <div className="medco-card-content">
@@ -3562,20 +3623,34 @@ function App() {
                 aria-label="Open Ayushman Bharat PM-JAY Portal"
                 className="medco-ayushman-banner-btn"
               >
-                <img
-                  src="/images/ayushman-banner.jpg"
-                  alt="Ayushman Bharat Pradhan Mantri Jan Arogya Yojana (PM-JAY) Banner"
-                  style={{ width: '100%', height: 'auto', display: 'block' }}
-                />
+                <picture>
+                  <source srcSet="/images/ayushman-banner.webp" type="image/webp" />
+                  <img
+                    src="/images/ayushman-banner.jpg"
+                    alt="Ayushman Bharat Pradhan Mantri Jan Arogya Yojana (PM-JAY) Banner"
+                    width={960}
+                    height={300}
+                    loading="lazy"
+                    decoding="async"
+                    style={{ width: '100%', height: 'auto', display: 'block', aspectRatio: '16 / 5', objectFit: 'cover' }}
+                  />
+                </picture>
               </button>
 
               <div className="medco-ayushman-info">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
-                  <img
-                    src="/images/ayushman-logo.png"
-                    alt="Ayushman Bharat PM-JAY Logo"
-                    style={{ width: '46px', height: '46px', objectFit: 'contain', borderRadius: '10px', background: '#ffffff', padding: '4px', border: '1px solid var(--border-color)', flexShrink: 0 }}
-                  />
+                  <picture>
+                    <source srcSet="/images/ayushman-logo.webp" type="image/webp" />
+                    <img
+                      src="/images/ayushman-logo.png"
+                      alt="Ayushman Bharat PM-JAY Logo"
+                      width={46}
+                      height={46}
+                      loading="lazy"
+                      decoding="async"
+                      style={{ width: '46px', height: '46px', objectFit: 'contain', borderRadius: '10px', background: '#ffffff', padding: '4px', border: '1px solid var(--border-color)', flexShrink: 0 }}
+                    />
+                  </picture>
                   <div>
                     <span className="medco-status-chip online" style={{ marginBottom: '4px' }}>National Health Scheme</span>
                     <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: 'var(--text-heading)', lineHeight: 1.25 }}>
@@ -3881,6 +3956,28 @@ function App() {
           }}
           overview={adminOverview}
           loadingOverview={adminLoading}
+          onTriggerBackup={async () => {
+            const effectiveAdminToken = adminAuth?.token || sessionToken;
+            try {
+              const res = await fetch(`${API_BASE}/api/admin/backup`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(effectiveAdminToken ? { Authorization: `Bearer ${effectiveAdminToken}` } : {})
+                },
+                credentials: 'include'
+              });
+              const data = await res.json();
+              if (!res.ok || !data?.success) {
+                addToast(data?.error || 'Could not create backup.', 'error');
+                return;
+              }
+              addToast(`Database backup saved: ${data.backup?.fileName}`, 'success');
+              loadAdminOverview();
+            } catch (err) {
+              addToast('Admin server unreachable for backup.', 'error');
+            }
+          }}
           onToggleDoctorRole={async (identifier, action) => {
             const effectiveAdminToken = adminAuth?.token || sessionToken;
             try {
@@ -3972,6 +4069,7 @@ function App() {
           onOpenDoctorAuth={() => openAuthModal('email', 'doctor')}
         />
       )}
+      </main>
 
       {/* Browser Bluetooth Limitation & Genuine Setup Guide (iOS Safari/Chrome or Brave without BLE flag) */}
       {watchBridgeModal && (
